@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kürsü Defteri</title>
+<meta name="description" content="Derslerinizi, programlarınızı ve işlerinizi tutan; nerede ne anlattığınızı hatırlatan ücretsiz defter. Ses kaydını cihazda yazıya çevirir.">
+<meta name="theme-color" content="#f6f3ec">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Kürsü Defteri">
+<meta property="og:title" content="Kürsü Defteri">
+<meta property="og:description" content="Ders, program ve iş takvimi; nerede ne anlattığınızı unutmayın. Ücretsiz, veriler telefonunuzda.">
+<meta property="og:image" content="ikon-512.png">
+<link rel="icon" href="ikon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="ikon-180.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="stil.css">
+<script>
+  // temayı ilk boyamadan önce uygula (yanıp sönmesin)
+  try { var k = matchMedia('(prefers-color-scheme: dark)').matches; document.documentElement.dataset.tema = k ? 'koyu' : 'acik'; } catch (e) {}
+</script>
+</head>
+<body>
+<div id="uygulama"><div style="display:grid;place-items:center;min-height:90vh;color:#6f6a62;font-family:system-ui">Kürsü Defteri açılıyor…</div></div>
+<noscript>Kürsü Defteri’nin çalışması için JavaScript gerekir.</noscript>
+<script type="module" src="js/uygulama.js"></script>
+</body>
+</html>

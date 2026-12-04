@@ -1,0 +1,245 @@
+// Ses kaydı (parça parça, kesilmeye dayanıklı), canlı yazıya dökme ve cihazda Whisper ile deşifre
+import { D, db, kayitKaydet, kayitParcalari, kayitSesiniSil } from './veri.js';
+import { yeniId, tost } from './ortak.js';
+
+const PARCA_SN = 180; // her 3 dakikada bir ayrı parça: kesinti olursa en çok 3 dk kaybolur
+
+export function kayitDestekli() { return !!(navigator.mediaDevices && window.MediaRecorder); }
+function mimeSec() {
+  const adaylar = ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'];
+  return adaylar.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+}
+
+/* ---------- Kaydedici ---------- */
+export const kaydedici = {
+  etkin: null, // { kayit, stream, rec, parcaBas, sira, baslangic, toplamOnce, kilit, durakladi }
+  dinleyiciler: new Set(),
+  bildir() { this.dinleyiciler.forEach(f => f(this.etkin)); },
+  async baslat(etkinlikId, ad) {
+    if (this.etkin) throw new Error('Zaten bir kayıt sürüyor.');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const kalite = D.ayar.sesKalite === 'yuksek' ? 64000 : 24000;
+    const mime = mimeSec();
+    const kayit = await kayitKaydet({ etkinlikId, ad: ad || 'Ses kaydı', durum: 'kaydediliyor', sure: 0, boyut: 0, parcaSayisi: 0, mime, metinParcalari: [], cevrilen: 0, metin: '' });
+    this.etkin = { kayit, stream, mime, kalite, sira: 0, baslangic: Date.now(), toplamOnce: 0, durakladi: false, bekleyen: Promise.resolve() };
+    try { this.etkin.kilit = await navigator.wakeLock?.request('screen'); } catch (e) { /* desteklenmiyor */ }
+    this._yeniParca();
+    this.etkin.zamanlayici = setInterval(() => this._dongu(), 1000);
+    this.bildir();
+    return kayit;
+  },
+  _yeniParca() {
+    const e = this.etkin;
+    const rec = new MediaRecorder(e.stream, { mimeType: e.mime || undefined, audioBitsPerSecond: e.kalite });
+    const parcalar = [];
+    const sira = e.sira++;
+    const bas = Date.now();
+    rec.ondataavailable = ev => { if (ev.data && ev.data.size) parcalar.push(ev.data); };
+    rec.onstop = () => {
+      const sure = (Date.now() - bas - (rec._duraklamaMs || 0)) / 1000;
+      const blob = new Blob(parcalar, { type: rec.mimeType || e.mime || 'audio/webm' });
+      e.bekleyen = e.bekleyen.then(() => this._parcaYaz(e.kayit, sira, blob, sure));
+    };
+    rec.start();
+    e.rec = rec; e.parcaBas = bas;
+  },
+  async _parcaYaz(kayit, sira, blob, sure) {
+    if (!blob.size) return;
+    await db.koy('parcalar', { id: kayit.id + '-' + String(sira).padStart(4, '0'), kayitId: kayit.id, sira, blob, sure, tip: blob.type });
+    kayit.parcaSayisi = Math.max(kayit.parcaSayisi || 0, sira + 1);
+    kayit.boyut = (kayit.boyut || 0) + blob.size;
+    kayit.sure = (kayit.sure || 0) + sure;
+    await kayitKaydet(kayit, true);
+  },
+  _dongu() {
+    const e = this.etkin; if (!e) return;
+    if (!e.durakladi && (Date.now() - e.parcaBas) / 1000 >= PARCA_SN) {
+      // önce yenisini başlat, sonra eskisini durdur: boşluk kalmaz
+      const eski = e.rec; this._yeniParca(); eski.stop();
+    }
+    this.bildir();
+  },
+  gecenSure() { const e = this.etkin; if (!e) return 0; return e.toplamOnce + (e.durakladi ? 0 : (Date.now() - (e.devamBas || e.baslangic)) / 1000); },
+  duraklat() {
+    const e = this.etkin; if (!e || e.durakladi) return;
+    e.rec.pause(); e.durakladi = true; e.duraklamaBas = Date.now();
+    e.toplamOnce += (Date.now() - (e.devamBas || e.baslangic)) / 1000; this.bildir();
+  },
+  devam() {
+    const e = this.etkin; if (!e || !e.durakladi) return;
+    const fark = Date.now() - e.duraklamaBas;
+    e.rec._duraklamaMs = (e.rec._duraklamaMs || 0) + fark; e.parcaBas += fark;
+    e.rec.resume(); e.durakladi = false; e.devamBas = Date.now(); this.bildir();
+  },
+  async bitir() {
+    const e = this.etkin; if (!e) return null;
+    clearInterval(e.zamanlayici);
+    await new Promise(coz => { e.rec.addEventListener('stop', () => setTimeout(coz, 0), { once: true }); if (e.durakladi) e.rec.resume(); e.rec.stop(); });
+    await e.bekleyen;
+    e.stream.getTracks().forEach(t => t.stop());
+    try { await e.kilit?.release(); } catch (er) { /* */ }
+    e.kayit.durum = 'hazir';
+    await kayitKaydet(e.kayit);
+    this.etkin = null; this.bildir();
+    return e.kayit;
+  },
+};
+window.addEventListener('beforeunload', ev => { if (kaydedici.etkin) { ev.preventDefault(); ev.returnValue = ''; } });
+
+/** Dışarıdan ses dosyası ekleme */
+export async function sesDosyasiEkle(etkinlikId, dosya) {
+  const sure = await new Promise(coz => {
+    const a = new Audio(); a.preload = 'metadata';
+    a.onloadedmetadata = () => coz(isFinite(a.duration) ? a.duration : 0); a.onerror = () => coz(0);
+    a.src = URL.createObjectURL(dosya);
+  });
+  const kayit = await kayitKaydet({ etkinlikId, ad: dosya.name.replace(/\.[^.]+$/, ''), durum: 'hazir', sure, boyut: dosya.size, parcaSayisi: 1, mime: dosya.type, metinParcalari: [], cevrilen: 0, metin: '', disaridan: true });
+  await db.koy('parcalar', { id: kayit.id + '-0000', kayitId: kayit.id, sira: 0, blob: dosya, sure, tip: dosya.type });
+  return kayit;
+}
+
+/* ---------- Canlı yazıya dökme (telefonun ses tanıma hizmeti) ---------- */
+export function canliDestekli() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+/** metne ekle(geçici, kesin) çağırır; durdur() döner */
+export function canliBaslat({ kesin, gecici, hata, bitti }) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const r = new SR();
+  r.lang = 'tr-TR'; r.continuous = true; r.interimResults = true;
+  let calisiyor = true;
+  r.onresult = ev => {
+    let g = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const s = ev.results[i];
+      if (s.isFinal) kesin(s[0].transcript.trim()); else g += s[0].transcript;
+    }
+    gecici && gecici(g);
+  };
+  r.onerror = ev => { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { calisiyor = false; hata && hata('Mikrofon ya da ses tanıma izni verilmedi.'); } };
+  r.onend = () => { if (calisiyor) { try { r.start(); } catch (e) { setTimeout(() => { try { r.start(); } catch (e2) { calisiyor = false; bitti && bitti(); } }, 300); } } else bitti && bitti(); };
+  try { r.start(); } catch (e) { hata && hata('Ses tanıma başlatılamadı.'); }
+  return () => { calisiyor = false; try { r.stop(); } catch (e) { /* */ } };
+}
+
+/* ---------- Cihazda Whisper ile deşifre ---------- */
+export const MODELLER = {
+  hizli: { ad: 'Hızlı', aciklama: 'Bir kez ~80–150 MB indirilir. Türkçe doğruluğu orta; kısa notlar için.', kimlik: 'onnx-community/whisper-base' },
+  dengeli: { ad: 'Dengeli', aciklama: 'Önerilen. Bir kez ~250–400 MB indirilir. Türkçe doğruluğu iyi.', kimlik: 'onnx-community/whisper-small' },
+  dogru: { ad: 'En doğru (bilgisayar)', aciklama: 'Güçlü bilgisayarlar için, bir kez ~750 MB indirilir. En iyi Türkçe.', kimlik: 'onnx-community/whisper-large-v3-turbo', yalnizGpu: true },
+};
+export async function gpuVar() { try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; } }
+
+export const desifre = {
+  isci: null, hazirModel: null, sira: [], calisan: null, durum: { metin: '', oran: 0 },
+  dinleyiciler: new Set(),
+  bildir() { this.dinleyiciler.forEach(f => f(this.durum, this.calisan)); },
+  sirada(id) { return this.calisan === id || this.sira.includes(id); },
+  ekle(kayitId) { if (this.sirada(kayitId)) return; this.sira.push(kayitId); this.bildir(); this._isle(); },
+  iptal(kayitId) { this.sira = this.sira.filter(x => x !== kayitId); if (this.calisan === kayitId) this._iptal = true; this.bildir(); },
+  async _isciHazirla() {
+    let anahtar = D.ayar.model || 'dengeli';
+    const gpu = await gpuVar();
+    if (MODELLER[anahtar].yalnizGpu && !gpu) anahtar = 'dengeli';
+    const cihaz = gpu ? 'webgpu' : 'wasm';
+    let f16 = false;
+    try { f16 = gpu && (await navigator.gpu.requestAdapter()).features.has('shader-f16'); } catch (e) { /* */ }
+    const kimlik = MODELLER[anahtar].kimlik + '|' + cihaz;
+    if (this.isci && this.hazirModel === kimlik) return;
+    if (this.isci) this.isci.terminate();
+    this.isci = new Worker(new URL('./desifre-isci.js', import.meta.url), { type: 'module' });
+    this.hazirModel = null;
+    await this._iste({ tip: 'yukle', model: MODELLER[anahtar].kimlik, anahtar, cihaz, f16 }, m => {
+      if (m.tip === 'indirme') { this.durum = { metin: `Yazıya çevirme modeli hazırlanıyor (yalnız ilk sefer)… %${Math.round(m.oran)}`, oran: m.oran / 100 }; this.bildir(); }
+    });
+    this.hazirModel = kimlik;
+  },
+  _iste(mesaj, ilerleme, aktar) {
+    return new Promise((coz, red) => {
+      const no = yeniId();
+      const f = ev => {
+        const m = ev.data; if (m.no !== no) return;
+        if (m.tip === 'hata') { this.isci.removeEventListener('message', f); red(new Error(m.mesaj)); }
+        else if (m.tip === 'tamam') { this.isci.removeEventListener('message', f); coz(m); }
+        else ilerleme && ilerleme(m);
+      };
+      this.isci.addEventListener('message', f);
+      this.isci.postMessage({ ...mesaj, no }, aktar || []);
+    });
+  },
+  async _isle() {
+    if (this.calisan || !this.sira.length) return;
+    const id = this.sira.shift();
+    const kayit = D.kayit.get(id);
+    if (!kayit) return this._isle();
+    this.calisan = id; this._iptal = false; this.bildir();
+    try {
+      await this._isciHazirla();
+      const parcalar = await kayitParcalari(id);
+      const toplam = parcalar.length;
+      kayit.metinParcalari = kayit.metinParcalari || [];
+      for (const p of parcalar) {
+        if (this._iptal) break;
+        if (p.sira < (kayit.cevrilen || 0) && kayit.metinParcalari[p.sira] != null) continue;
+        this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}`, oran: p.sira / toplam }; this.bildir();
+        const ses = await sesiCoz(p.blob);
+        let parcaMetin = '';
+        const parcaUzun = ses.length;
+        // uzun dosyalarda belleği korumak için 5 dakikalık dilimler
+        const DILIM = 16000 * 300;
+        for (let bas = 0; bas < parcaUzun; bas += DILIM) {
+          if (this._iptal) break;
+          const dilim = ses.slice(bas, Math.min(parcaUzun, bas + DILIM));
+          const sonuc = await this._iste({ tip: 'cevir', ses: dilim }, m => {
+            if (m.tip === 'ilerleme') { this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}`, oran: (p.sira + (bas + m.oran * dilim.length) / parcaUzun) / toplam }; this.bildir(); }
+          }, [dilim.buffer]);
+          parcaMetin += (parcaMetin ? ' ' : '') + temizle(sonuc.metin);
+        }
+        if (this._iptal) break;
+        kayit.metinParcalari[p.sira] = parcaMetin;
+        kayit.cevrilen = p.sira + 1;
+        kayit.metin = kayit.metinParcalari.filter(Boolean).join('\n\n');
+        await kayitKaydet(kayit);
+      }
+      if (!this._iptal && kayit.cevrilen >= toplam) {
+        kayit.cevrildi = true; kayit.cevirmeZaman = Date.now();
+        await kayitKaydet(kayit);
+        if (D.ayar.sesSil) await kayitSesiniSil(kayit);
+        tost('Ses kaydı yazıya çevrildi.', 'iyi');
+        bildirimGonder('Yazıya çevirme bitti', kayit.ad || 'Ses kaydı');
+      }
+    } catch (e) {
+      console.error(e);
+      kayit.hata = String(e.message || e); await kayitKaydet(kayit);
+      tost('Yazıya çevrilemedi: ' + kayit.hata, 'kotu');
+    }
+    this.calisan = null; this.durum = { metin: '', oran: 0 }; this.bildir();
+    this._isle();
+  },
+};
+function temizle(s) { return String(s || '').replace(/\s+/g, ' ').replace(/\[(Müzik|Music|Alkış|Applause)\]/gi, '').trim(); }
+async function sesiCoz(blob) {
+  const tampon = await blob.arrayBuffer();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  let ctx;
+  try { ctx = new Ctx({ sampleRate: 16000 }); } catch (e) { ctx = new Ctx(); }
+  const ses = await new Promise((coz, red) => { const p = ctx.decodeAudioData(tampon, coz, red); if (p && p.then) p.then(coz, red); });
+  ctx.close && ctx.close();
+  let veri;
+  if (ses.numberOfChannels > 1) { const a = ses.getChannelData(0), b = ses.getChannelData(1); veri = new Float32Array(a.length); for (let i = 0; i < a.length; i++) veri[i] = (a[i] + b[i]) / 2; }
+  else veri = ses.getChannelData(0).slice();
+  if (ses.sampleRate !== 16000) veri = yenidenOrnekle(veri, ses.sampleRate, 16000);
+  return veri;
+}
+function yenidenOrnekle(v, kaynak, hedef) {
+  const oran = kaynak / hedef, n = Math.floor(v.length / oran), o = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = i * oran, a = Math.floor(x), f = x - a; o[i] = v[a] * (1 - f) + (v[a + 1] || 0) * f; }
+  return o;
+}
+export async function bildirimGonder(baslik, govde) {
+  try {
+    if (document.visibilityState === 'visible') return;
+    if (Notification.permission !== 'granted') return;
+    const r = await navigator.serviceWorker?.getRegistration();
+    if (r) r.showNotification(baslik, { body: govde, icon: 'ikon-192.png', badge: 'ikon-192.png' });
+    else new Notification(baslik, { body: govde });
+  } catch (e) { /* */ }
+}

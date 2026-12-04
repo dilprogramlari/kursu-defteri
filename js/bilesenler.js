@@ -51,7 +51,10 @@ export function isSatiri(i, { tarihGoster = true } = {}) {
     satir.classList.add('bitiyor');
     const yeni = await isTamamla(i, !i.bitti);
     if (!i.bitti) return;
-    tost(yeni ? 'Tamamlandı. Bir sonraki tekrar eklendi.' : 'Tamamlandı.', 'iyi');
+    tost(yeni ? 'Tamamlandı. Bir sonraki tekrar eklendi.' : 'Tamamlandı.', 'iyi', { ad: 'Geri al', fn: async () => {
+      if (yeni?.id) { await isSil(yeni.id); i.sonrakiUretildi = false; }
+      await isTamamla(i, false); tost('Geri alındı.');
+    } });
   } }, i.bitti ? ikon('tamam') : null);
   const etk = i.etkinlikId && D.etk.get(i.etkinlikId);
   return h('div', { class: 'is-satir' + (i.bitti ? ' bitti' : ''), role: 'button', tabindex: '0', onclick: () => isFormu(i), onkeydown: ev => { if (ev.key === 'Enter') isFormu(i); } },
@@ -91,6 +94,7 @@ export function cipGirdisi(degerler, { yerTutucu = 'Yazıp Enter’a basın', on
   ciz();
   const sarmal = h('div', { class: 'cip-sarmal' }, kap, uyariKutu, veriListesi(listeId, oneriler));
   sarmal.degerler = () => { ekleDeger(); return degerler; };
+  sarmal.ekle = liste => { (liste || []).forEach(v => { if (v && !degerler.some(x => sade(x) === sade(v))) degerler.push(v); }); ciz(); };
   kap.addEventListener('click', () => girdi.focus());
   return sarmal;
 }
@@ -101,6 +105,7 @@ export function konusarakYaz(textarea) {
   let dur = null, onEk = '';
   const d = h('button', { type: 'button', class: 'dugme kucuk ikincil', onclick: () => {
     if (dur) { dur(); return; }
+    if (kaydedici.etkin) { tost('Ses kaydı sürerken konuşarak yazma kullanılamaz (kayıt bozulabilir). Kaydı bitirince deneyin.', 'kotu'); return; }
     onEk = textarea.value && !/\s$/.test(textarea.value) ? ' ' : '';
     d.classList.add('kayitta'); d.lastChild.textContent = 'Dinliyorum… bitirmek için dokunun';
     const sabit = () => textarea.value;
@@ -117,9 +122,13 @@ export function konusarakYaz(textarea) {
 
 /* ---------- Etkinlik formu ---------- */
 const HATIRLATMALAR = [['', 'Yok'], ['0', 'Tam vaktinde'], ['10', '10 dakika önce'], ['30', '30 dakika önce'], ['60', '1 saat önce'], ['120', '2 saat önce'], ['1440', '1 gün önce'], ['2880', '2 gün önce'], ['10080', '1 hafta önce']];
-export function etkinlikFormu(mevcut, { tarih, tur, dersId, saat } = {}) {
+export function etkinlikFormu(mevcut, { tarih, tur, dersId, saat, kopya } = {}) {
   const yeni = !mevcut;
   const e = mevcut ? { ...mevcut } : { tur: tur || (dersId ? 'ders' : 'program'), tarih: tarih || bugun(), bas: saat || '', bit: '', tumGun: false, dersId: dersId || null, hatirlatma: D.ayar.hatirlatma ?? 60, anlatim: bosAnlatim() };
+  if (kopya) { // çoğalt: bilgiler gelir, not / ses / fotoğraf gelmez
+    ['tur', 'baslik', 'kurum', 'yer', 'grup', 'bas', 'bit', 'tumGun', 'dersId', 'hatirlatma', 'hazirlik'].forEach(k => { if (kopya[k] != null) e[k] = kopya[k]; });
+    e.tarih = tarih || (kopya.tarih > bugun() ? kopya.tarih : bugun());
+  }
   if (yeni && !e.bas) { const s = Math.min(23, new Date().getHours() + 1); e.bas = String(s).padStart(2, '0') + ':00'; e.bit = String(Math.min(23, s + 1)).padStart(2, '0') + ':00'; }
   if (yeni && dersId) { const d = D.ders.get(dersId); if (d) Object.assign(e, { baslik: d.ad, kurum: d.kurum || '', grup: d.grup || '' }); }
   const g = {};
@@ -179,7 +188,7 @@ export function etkinlikFormu(mevcut, { tarih, tur, dersId, saat } = {}) {
     h('div', { class: 'dugmeler yapiskan' },
       h('button', { type: 'button', class: 'dugme ikincil', onclick: () => p.kapat() }, 'Vazgeç'),
       h('button', { type: 'submit', class: 'dugme ana' }, yeni ? 'Takvime ekle' : 'Kaydet')));
-  const p = pencere(yeni ? 'Yeni etkinlik' : 'Etkinliği düzenle', form, { genis: true });
+  const p = pencere(kopya ? 'Etkinliği çoğalt' : yeni ? 'Yeni etkinlik' : 'Etkinliği düzenle', form, { genis: true });
   setTimeout(() => { if (yeni && !g.baslik.value) g.baslik.focus(); }, 250);
 
   async function kaydet() {
@@ -268,12 +277,23 @@ export function anlatimFormu(e) {
   const katilimci = h('input', { type: 'text', inputmode: 'numeric', value: a.katilimci || '', placeholder: 'Ör. 45' });
   const deger = h('textarea', { rows: 3, placeholder: 'Neler iyi gitti, bir dahakine neyi değiştirirsiniz?' }, a.degerlendirme || '');
   const etiketler = cipGirdisi(a.etiketler, { yerTutucu: 'Etiket (ör. veli, motivasyon)', oneriler: anlatilanlar('etiketler').map(x => x.ad) });
+  // Ders oturumu: geçen yıl aynı haftanın notunu aktar (taslak olarak, düzenlenebilir)
+  const gecen = e.dersId && !anlatimVar(e) ? oncekiler(e).gecmisYillar.filter(x => anlatimVar(x)).sort((x, y) => (new Date(x.tarih).getDay() === new Date(e.tarih).getDay() ? 0 : 1) - (new Date(y.tarih).getDay() === new Date(e.tarih).getDay() ? 0 : 1))[0] : null;
+  const aktarKutu = gecen ? h('div', { class: 'bilgi-kutu' }, ikon('yineleme'),
+    h('div', null, h('b', null, 'Geçen yıl aynı hafta: '), (gecen.anlatim.konular || []).join(', ') || kisalt(gecen.anlatim.metin || '', 80),
+      h('div', { class: 'soluk kucuk' }, uzunTarih(gecen.tarih, false) + (gecen.grup ? ' · ' + gecen.grup : '')),
+      h('button', { type: 'button', class: 'dugme kucuk ikincil', style: 'margin-top:8px', onclick: ev => {
+        konular.ekle(gecen.anlatim.konular); ornekler.ekle(gecen.anlatim.ornekler);
+        if (gecen.anlatim.metin) metin.value = (metin.value.trim() ? metin.value.trim() + '\n\n' : '') + gecen.anlatim.metin;
+        ev.target.closest('.bilgi-kutu').remove(); tost('Geçen yılın notu aktarıldı; bu yıla göre düzenleyebilirsiniz.');
+      } }, ikon('kopya'), 'Bu notu aktar ve düzenle'))) : null;
   const form = h('form', { class: 'form', onsubmit: async ev => {
     ev.preventDefault();
     e.anlatim = { konular: konular.degerler(), metin: metin.value.trim(), ornekler: ornekler.degerler(), katilimci: katilimci.value.trim(), degerlendirme: deger.value.trim(), etiketler: etiketler.degerler(), guncelleme: Date.now() };
     await etkKaydet(e); p.kapat(); tost('Anlatım notu kaydedildi.', 'iyi');
   } },
     h('p', { class: 'soluk' }, `${e.baslik} · ${uzunTarih(e.tarih, false)}${e.kurum ? ' · ' + e.kurum : ''}`),
+    aktarKutu,
     alan('Konu başlıkları', konular, 'Aynı yerde aynı konuyu anlatırsanız uygulama sizi uyarır.'),
     h('div', { class: 'alan' }, h('div', { class: 'alan-ust' }, h('span', { class: 'alan-etiket' }, 'Ne anlattım?'), konusarakYaz(metin)), metin),
     alan('Kullandığım örnekler, hikâyeler, etkinlikler', ornekler, 'Bir dahaki sefere aynı örneği tekrar etmemek için.'),
@@ -345,8 +365,22 @@ export function oncekilerPaneli(e) {
     bolum('Bu dersin son oturumları', o.buDers),
     bolum('Aynı başlıklı programlar', o.ayniBaslik),
   ].filter(Boolean);
+  const oneri = yeniKonuOnerileri(e);
+  if (oneri.length) icerik.push(h('div', { class: 'once-bolum' },
+    h('h4', null, 'Burada henüz anlatmadığınız konular'),
+    h('p', { class: 'soluk kucuk' }, 'Başka yerlerde anlattığınız, bu kurumda hiç anlatmadığınız konular:'),
+    h('div', { class: 'cipler' }, oneri.map(o => h('span', { class: 'cip kucuk', title: o.kullanim.length + ' kez anlatıldı' }, o.ad, h('span', { class: 'soluk' }, ' ·' + o.kullanim.length))))));
   if (!icerik.length) return null;
   return kart('Daha önce', h('div', null, icerik), { altBaslik: 'Aynı yerde aynı şeyi tekrar etmemek için', sinif: 'once-kart' });
+}
+/** Programlar için: konu bankasında olup bu kurumda hiç anlatılmamış konular (en çok kullanılanlar önce) */
+function yeniKonuOnerileri(e) {
+  const kurum = sade(e.kurum);
+  if (!kurum || e.tur !== 'program' || anlatimVar(e)) return [];
+  return anlatilanlar('konular')
+    .filter(o => o.kullanim.some(x => x.tur !== 'ders') && !o.kullanim.some(x => sade(x.kurum) === kurum))
+    .sort((a, b) => b.kullanim.length - a.kullanim.length || b.kullanim[0].tarih.localeCompare(a.kullanim[0].tarih))
+    .slice(0, 12);
 }
 
 /* ---------- Ses kayıtları bölümü ---------- */
@@ -466,7 +500,9 @@ async function kayitMenusu(e, k) {
     for (const x of p) await paylasVeyaIndir(x.blob, `${e.baslik} - ${k.ad}${p.length > 1 ? ' - ' + (x.sira + 1) : ''}.${uzanti(x.tip || x.blob.type)}`, k.ad);
   }
   if (s === 'yaziindir') paylasVeyaIndir(new Blob([k.metin], { type: 'text/plain;charset=utf-8' }), `${e.baslik} - ${k.ad}.txt`, k.ad);
-  if (s === 'yeniden') { k.cevrilen = 0; k.metinParcalari = []; k.cevrildi = false; k.hata = null; await kayitKaydet(k); desifre.ekle(k.id); }
+  if (s === 'yeniden') {
+    if (k.elleDuzeltildi && !await onayla('Bu yazıyı elle düzelttiniz. Yeniden çevirirseniz düzeltmeleriniz silinir. Devam edilsin mi?', { evet: 'Evet, yeniden çevir', tehlikeli: true })) return;
+    k.elleDuzeltildi = false; k.cevrilen = 0; k.metinParcalari = []; k.cevrildi = false; k.hata = null; await kayitKaydet(k); desifre.ekle(k.id); }
   if (s === 'sesSil' && await onayla('Ses dosyası silinsin mi? Yazıya dökülmüş metin kalır.', { evet: 'Sesi sil', tehlikeli: true })) { await kayitSesiniSil(k); tost('Ses silindi, yazı duruyor.'); }
   if (s === 'sil' && await onayla('Bu kayıt (ses ve yazı) kalıcı olarak silinsin mi?', { evet: 'Sil', tehlikeli: true })) { desifre.iptal(k.id); await kayitSil(k.id); tost('Silindi.'); }
 }
@@ -493,6 +529,9 @@ function oynatici(k) {
     ses.addEventListener('timeupdate', () => { const t = onceki(sira) + ses.currentTime; cubuk.value = Math.round(t); zaman.textContent = `${sureYaz(t)} / ${sureYaz(toplam)}`; });
     ses.addEventListener('ended', () => { if (sira < parcalar.length - 1) { sira++; ses.src = urller[sira]; ses.play(); } else { sira = 0; ses.src = urller[0]; bosalt(d).appendChild(ikon('oynat')); } });
     ses.src = urller[0];
+    // sayfa arka planda yenilenmesin diye çalarken işaretle
+    ses.addEventListener('play', () => { el.dataset.caliyor = '1'; });
+    ses.addEventListener('pause', () => { delete el.dataset.caliyor; document.dispatchEvent(new Event('ses-durdu')); });
   };
   d.addEventListener('click', async () => {
     await hazirla();
@@ -519,6 +558,7 @@ function canliPenceresi(e) {
   let dur = null, temel = '', bas = 0;
   const basD = h('button', { class: 'dugme ana', onclick: () => {
     if (dur) { dur(); return; }
+    if (kaydedici.etkin) { tost('Ses kaydı sürerken konuşarak yazma kullanılamaz (kayıt bozulabilir). Kaydı bitirince deneyin.', 'kotu'); return; }
     temel = alanT.value; bas = bas || Date.now();
     durum.textContent = 'Dinliyorum…'; durum.classList.add('canli'); basD.textContent = 'Duraklat';
     dur = canliBaslat({

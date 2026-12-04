@@ -1,6 +1,6 @@
 // Kürsü Defteri — ana iskelet: yönlendirme, düzen, tema, bildirim
-import { h, ikon, bosalt, ekle, $, tost, sureYaz, bugun, zamanNesne } from './ortak.js';
-import { D, yukle, degisince, kaliciIste } from './veri.js';
+import { h, ikon, bosalt, ekle, $, tost, sureYaz, bugun, zamanNesne, dakika, dkSaat } from './ortak.js';
+import { D, yukle, degisince, kaliciIste, notBekleniyor } from './veri.js';
 import { kaydedici, desifre } from './ses.js';
 import { hizliEkle, git } from './bilesenler.js';
 import { bugunSayfasi, takvimSayfasi, etkinlikSayfasi, islerSayfasi } from './sayfalar-a.js';
@@ -132,17 +132,49 @@ const gosterildi = new Set();
 function hatirlatmaKontrol() {
   const simdi = Date.now();
   for (const e of D.etk.values()) {
-    if (e.hatirlatma == null || e.iptal || e.tumGun || !e.bas || e.tarih < bugun()) continue;
+    if (e.iptal || e.tumGun || !e.bas || e.tarih < bugun()) continue;
     const bas = zamanNesne(e.tarih, e.bas).getTime();
-    const an = bas - e.hatirlatma * 60000;
-    if (simdi >= an && simdi < bas + 60000 && !gosterildi.has(e.id)) {
+    const an = bas - (e.hatirlatma ?? 0) * 60000;
+    if (e.hatirlatma != null && simdi >= an && simdi < bas + 60000 && !gosterildi.has(e.id)) {
       gosterildi.add(e.id);
       const dk = Math.round((bas - simdi) / 60000);
       const metin = `${e.baslik} — ${dk > 0 ? dk + ' dakika sonra' : 'şimdi'}${e.yer || e.kurum ? ' · ' + (e.yer || e.kurum) : ''}`;
       tost(metin);
-      try { if (Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification('Kürsü Defteri', { body: metin, icon: 'ikon-192.png', tag: e.id }) : new Notification('Kürsü Defteri', { body: metin })); } catch (er) { /* */ }
+      bildir(metin, e.id);
+    }
+    // bitişten 15 dk sonra "Ne anlattınız?"
+    if (D.ayar.notHatirlat !== false && (e.tur === 'ders' || e.tur === 'program') && e.tarih === bugun() && notBekleniyor(e) && !gosterildi.has('not-' + e.id)) {
+      const bit = zamanNesne(e.tarih, e.bit && dakika(e.bit) > dakika(e.bas) ? e.bit : dkSaat(Math.min(1439, dakika(e.bas) + 60))).getTime() + 15 * 60000;
+      if (simdi >= bit && simdi < bit + 3 * 3600000) {
+        gosterildi.add('not-' + e.id);
+        const metin = `Ne anlattınız? “${e.baslik}” için not yazın.`;
+        tost(metin);
+        bildir(metin, 'not-' + e.id, '#/etkinlik/' + e.id);
+      }
     }
   }
+}
+function bildir(metin, tag, adres) {
+  try { if (Notification.permission === 'granted') navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification('Kürsü Defteri', { body: metin, icon: 'ikon-192.png', tag, data: { adres } }) : new Notification('Kürsü Defteri', { body: metin })); } catch (er) { /* */ }
+}
+
+/* ---------- Güncelleme ---------- */
+function guncellemeIzle() {
+  let yenilendi = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (yenilendi) return; yenilendi = true; location.reload(); });
+  const haberVer = w => {
+    const goster = () => tost('Uygulamanın yeni sürümü hazır.', '', { ad: 'Yenile', fn: () => { if (kaydedici.etkin) { tost('Önce ses kaydını bitirin.', 'kotu'); return; } w.postMessage('guncelle'); } });
+    goster();
+  };
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    if (reg.waiting && navigator.serviceWorker.controller) haberVer(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing; if (!w) return;
+      w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) haberVer(w); });
+    });
+    // uygulama açık kalırsa arada bir yeni sürüm var mı bak
+    setInterval(() => reg.update().catch(() => {}), 6 * 3600 * 1000);
+  }).catch(() => {});
 }
 
 /* ---------- Başlat ---------- */
@@ -156,8 +188,23 @@ async function baslat() {
   degisince(neden => {
     if (neden === 'ayar') return;
     clearTimeout(bekleyen);
-    bekleyen = setTimeout(() => { if (sonSonuc && sonSonuc.korun) return; ciz({ kaydirmaKoru: true }); }, 60);
+    bekleyen = setTimeout(tazele, 60);
   });
+  // Kullanıcı yazarken ya da ses dinlerken sayfayı altından yenileme; işi bitince yenile
+  let ertelendi = false;
+  const mesgul = () => {
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('main') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && (a.value || '').trim()) return true;
+    return !!document.querySelector('main .oynatici[data-caliyor]');
+  };
+  function tazele() {
+    if (sonSonuc && sonSonuc.korun) return;
+    if (mesgul()) { ertelendi = true; return; }
+    ertelendi = false; ciz({ kaydirmaKoru: true });
+  }
+  const sonraTazele = () => setTimeout(() => { if (ertelendi) tazele(); }, 400);
+  document.addEventListener('focusout', sonraTazele);
+  document.addEventListener('ses-durdu', sonraTazele);
   kaydedici.dinleyiciler.add(durumCiz);
   desifre.dinleyiciler.add(durumCiz);
   window.addEventListener('hashchange', () => ciz());
@@ -168,7 +215,7 @@ async function baslat() {
   let gun = bugun();
   setInterval(() => { if (bugun() !== gun) { gun = bugun(); ciz({ kaydirmaKoru: true }); } }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bugun() !== gun) { gun = bugun(); ciz(); } });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') guncellemeIzle();
   if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) kaliciIste();
 }
 baslat();

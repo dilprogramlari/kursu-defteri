@@ -2,7 +2,9 @@
 import { D, db, kayitKaydet, kayitParcalari, kayitSesiniSil } from './veri.js';
 import { yeniId, tost } from './ortak.js';
 
-const PARCA_SN = 180; // her 3 dakikada bir ayrı parça: kesinti olursa en çok 3 dk kaybolur
+const PARCA_SN = 180;
+const UZUN_SN = 40 * 60; // telefonda tek seferde çözülebilecek en uzun dosya
+export const telefonMu = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // her 3 dakikada bir ayrı parça: kesinti olursa en çok 3 dk kaybolur
 
 export function kayitDestekli() { return !!(navigator.mediaDevices && window.MediaRecorder); }
 function mimeSec() {
@@ -22,11 +24,22 @@ export const kaydedici = {
     const mime = mimeSec();
     const kayit = await kayitKaydet({ etkinlikId, ad: ad || 'Ses kaydı', durum: 'kaydediliyor', sure: 0, boyut: 0, parcaSayisi: 0, mime, metinParcalari: [], cevrilen: 0, metin: '' });
     this.etkin = { kayit, stream, mime, kalite, sira: 0, baslangic: Date.now(), toplamOnce: 0, durakladi: false, bekleyen: Promise.resolve() };
-    try { this.etkin.kilit = await navigator.wakeLock?.request('screen'); } catch (e) { /* desteklenmiyor */ }
-    this._yeniParca();
+    await this._kilitAl();
+    stream.getAudioTracks().forEach(t => { t.onended = () => this._kesildi(); });
+    try { this._yeniParca(); } catch (er) { stream.getTracks().forEach(t => t.stop()); this.etkin = null; kayit.durum = 'hazir'; await kayitKaydet(kayit); throw er; }
     this.etkin.zamanlayici = setInterval(() => this._dongu(), 1000);
     this.bildir();
     return kayit;
+  },
+  async _kilitAl() {
+    const e = this.etkin; if (!e) return;
+    try { e.kilit = await navigator.wakeLock?.request('screen'); } catch (er) { /* desteklenmiyor */ }
+  },
+  /** Telefon görüşmesi, ekran kilidi vb. ile kayıt beklenmedik biçimde durduğunda: kaydedilenleri sakla */
+  async _kesildi() {
+    const e = this.etkin; if (!e || e.kapaniyor) return;
+    try { await this.bitir(); } catch (er) { console.error(er); }
+    tost('Kayıt kesildi (telefon görüşmesi ya da ekran kilidi olabilir). Kaydedilen kısım saklandı.', 'kotu');
   },
   _yeniParca() {
     const e = this.etkin;
@@ -38,8 +51,10 @@ export const kaydedici = {
     rec.onstop = () => {
       const sure = (Date.now() - bas - (rec._duraklamaMs || 0)) / 1000;
       const blob = new Blob(parcalar, { type: rec.mimeType || e.mime || 'audio/webm' });
-      e.bekleyen = e.bekleyen.then(() => this._parcaYaz(e.kayit, sira, blob, sure));
+      // her parça ayrı yazılır: biri yazılamazsa sonrakiler yine kaydedilir
+      e.bekleyen = e.bekleyen.then(() => this._parcaYaz(e.kayit, sira, blob, sure)).catch(er => { console.error(er); e.yazmaHatasi = er; tost('Bir ses parçası kaydedilemedi: ' + (er.message || er) + ' (depolama dolu olabilir).', 'kotu'); });
     };
+    rec.onerror = () => this._kesildi();
     rec.start();
     e.rec = rec; e.parcaBas = bas;
   },
@@ -55,8 +70,11 @@ export const kaydedici = {
     const e = this.etkin; if (!e) return;
     if (!e.durakladi && (Date.now() - e.parcaBas) / 1000 >= PARCA_SN) {
       // önce yenisini başlat, sonra eskisini durdur: boşluk kalmaz
-      const eski = e.rec; this._yeniParca(); eski.stop();
+      const eski = e.rec;
+      try { this._yeniParca(); } catch (er) { this._kesildi(); return; }
+      try { eski.stop(); } catch (er) { /* zaten durmuş */ }
     }
+    if (e.rec && e.rec.state === 'inactive' && !e.kapaniyor) { this._kesildi(); return; }
     this.bildir();
   },
   gecenSure() { const e = this.etkin; if (!e) return 0; return e.toplamOnce + (e.durakladi ? 0 : (Date.now() - (e.devamBas || e.baslangic)) / 1000); },
@@ -72,18 +90,30 @@ export const kaydedici = {
     e.rec.resume(); e.durakladi = false; e.devamBas = Date.now(); this.bildir();
   },
   async bitir() {
-    const e = this.etkin; if (!e) return null;
+    const e = this.etkin; if (!e || e.kapaniyor) return null;
+    e.kapaniyor = true;
     clearInterval(e.zamanlayici);
-    await new Promise(coz => { e.rec.addEventListener('stop', () => setTimeout(coz, 0), { once: true }); if (e.durakladi) e.rec.resume(); e.rec.stop(); });
-    await e.bekleyen;
-    e.stream.getTracks().forEach(t => t.stop());
-    try { await e.kilit?.release(); } catch (er) { /* */ }
-    e.kayit.durum = 'hazir';
-    await kayitKaydet(e.kayit);
-    this.etkin = null; this.bildir();
+    try {
+      await new Promise(coz => {
+        const rec = e.rec;
+        if (!rec || rec.state === 'inactive') { setTimeout(coz, 300); return; }
+        rec.addEventListener('stop', () => setTimeout(coz, 0), { once: true });
+        setTimeout(coz, 5000); // stop olayı hiç gelmezse takılma
+        try { if (e.durakladi) rec.resume(); rec.stop(); } catch (er) { coz(); }
+      });
+      await e.bekleyen;
+    } finally {
+      e.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+      try { await e.kilit?.release(); } catch (er) { /* */ }
+      e.kayit.durum = 'hazir';
+      try { await kayitKaydet(e.kayit); } catch (er) { console.error(er); }
+      this.etkin = null; this.bildir();
+    }
     return e.kayit;
   },
 };
+// Ekran kilidi izni sayfa gizlenince düşer; kayıt sürerken geri dönüldüğünde yeniden al
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && kaydedici.etkin && !kaydedici.etkin.kapaniyor) kaydedici._kilitAl(); });
 window.addEventListener('beforeunload', ev => { if (kaydedici.etkin) { ev.preventDefault(); ev.returnValue = ''; } });
 
 /** Dışarıdan ses dosyası ekleme */
@@ -95,6 +125,7 @@ export async function sesDosyasiEkle(etkinlikId, dosya) {
   });
   const kayit = await kayitKaydet({ etkinlikId, ad: dosya.name.replace(/\.[^.]+$/, ''), durum: 'hazir', sure, boyut: dosya.size, parcaSayisi: 1, mime: dosya.type, metinParcalari: [], cevrilen: 0, metin: '', disaridan: true });
   await db.koy('parcalar', { id: kayit.id + '-0000', kayitId: kayit.id, sira: 0, blob: dosya, sure, tip: dosya.type });
+  if (sure > UZUN_SN && telefonMu()) tost('Bu kayıt uzun. Telefonda yazıya çevirmek zor olabilir; mümkünse bilgisayarda çevirin.');
   return kayit;
 }
 
@@ -105,8 +136,9 @@ export function canliBaslat({ kesin, gecici, hata, bitti }) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const r = new SR();
   r.lang = 'tr-TR'; r.continuous = true; r.interimResults = true;
-  let calisiyor = true;
+  let calisiyor = true, hataSay = 0;
   r.onresult = ev => {
+    hataSay = 0;
     let g = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const s = ev.results[i];
@@ -114,8 +146,17 @@ export function canliBaslat({ kesin, gecici, hata, bitti }) {
     }
     gecici && gecici(g);
   };
-  r.onerror = ev => { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { calisiyor = false; hata && hata('Mikrofon ya da ses tanıma izni verilmedi.'); } };
-  r.onend = () => { if (calisiyor) { try { r.start(); } catch (e) { setTimeout(() => { try { r.start(); } catch (e2) { calisiyor = false; bitti && bitti(); } }, 300); } } else bitti && bitti(); };
+  r.onerror = ev => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { calisiyor = false; hata && hata('Mikrofon ya da ses tanıma izni verilmedi.'); }
+    else if (ev.error === 'network') { calisiyor = false; hata && hata('Canlı yazıya dökme için internet gerekir. Bağlantı yok; isterseniz ses kaydı alın.'); }
+    else if (ev.error === 'audio-capture') { calisiyor = false; hata && hata('Mikrofon kullanılamıyor (başka bir uygulama kullanıyor olabilir).'); }
+    else if (ev.error !== 'no-speech') hataSay++;
+  };
+  r.onend = () => {
+    if (!calisiyor) { bitti && bitti(); return; }
+    if (hataSay >= 5) { calisiyor = false; hata && hata('Ses tanıma durdu. Tekrar başlatabilirsiniz.'); bitti && bitti(); return; }
+    setTimeout(() => { if (!calisiyor) return; try { r.start(); } catch (e) { calisiyor = false; bitti && bitti(); } }, Math.min(3000, 250 * (hataSay + 1)));
+  };
   try { r.start(); } catch (e) { hata && hata('Ses tanıma başlatılamadı.'); }
   return () => { calisiyor = false; try { r.stop(); } catch (e) { /* */ } };
 }
@@ -155,14 +196,20 @@ export const desifre = {
   _iste(mesaj, ilerleme, aktar) {
     return new Promise((coz, red) => {
       const no = yeniId();
-      const f = ev => {
+      let f = ev => {
         const m = ev.data; if (m.no !== no) return;
         if (m.tip === 'hata') { this.isci.removeEventListener('message', f); red(new Error(m.mesaj)); }
         else if (m.tip === 'tamam') { this.isci.removeEventListener('message', f); coz(m); }
         else ilerleme && ilerleme(m);
       };
-      this.isci.addEventListener('message', f);
-      this.isci.postMessage({ ...mesaj, no }, aktar || []);
+      const isci = this.isci;
+      const cokme = ev => { isci.removeEventListener('message', f); isci.removeEventListener('error', cokme); isci.removeEventListener('messageerror', cokme); if (this.isci === isci) { isci.terminate(); this.isci = null; this.hazirModel = null; } red(new Error('Yazıya çevirme bu cihazın belleğini aştı ya da durdu. “Hızlı” modeli seçmeyi ya da bilgisayarda çevirmeyi deneyin.')); ev?.preventDefault?.(); };
+      const f0 = f;
+      f = ev => { const m = ev.data; if (m && m.no === no && (m.tip === 'hata' || m.tip === 'tamam')) { isci.removeEventListener('error', cokme); isci.removeEventListener('messageerror', cokme); } f0(ev); };
+      isci.addEventListener('message', f);
+      isci.addEventListener('error', cokme);
+      isci.addEventListener('messageerror', cokme);
+      isci.postMessage({ ...mesaj, no }, aktar || []);
     });
   },
   async _isle() {
@@ -180,6 +227,7 @@ export const desifre = {
         if (this._iptal) break;
         if (p.sira < (kayit.cevrilen || 0) && kayit.metinParcalari[p.sira] != null) continue;
         this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}`, oran: p.sira / toplam }; this.bildir();
+        if (telefonMu() && (p.sure || 0) > UZUN_SN) throw new Error('Bu ses dosyası telefonda çevrilemeyecek kadar uzun (40 dakikadan fazla). Yedeği bilgisayara taşıyıp orada çevirin ya da kaydı daha kısa parçalar hâlinde ekleyin.');
         const ses = await sesiCoz(p.blob);
         let parcaMetin = '';
         const parcaUzun = ses.length;
@@ -193,13 +241,14 @@ export const desifre = {
           }, [dilim.buffer]);
           parcaMetin += (parcaMetin ? ' ' : '') + temizle(sonuc.metin);
         }
-        if (this._iptal) break;
+        if (this._iptal || !D.kayit.has(id)) break;
         kayit.metinParcalari[p.sira] = parcaMetin;
         kayit.cevrilen = p.sira + 1;
-        kayit.metin = kayit.metinParcalari.filter(Boolean).join('\n\n');
+        // elle düzeltilmiş yazının üzerine yazma; yeni kısmı sonuna ekle
+        kayit.metin = kayit.elleDuzeltildi ? [kayit.metin, parcaMetin].filter(Boolean).join('\n\n') : kayit.metinParcalari.filter(Boolean).join('\n\n');
         await kayitKaydet(kayit);
       }
-      if (!this._iptal && kayit.cevrilen >= toplam) {
+      if (!this._iptal && D.kayit.has(id) && kayit.cevrilen >= toplam) {
         kayit.cevrildi = true; kayit.cevirmeZaman = Date.now();
         await kayitKaydet(kayit);
         if (D.ayar.sesSil) await kayitSesiniSil(kayit);
@@ -208,7 +257,7 @@ export const desifre = {
       }
     } catch (e) {
       console.error(e);
-      kayit.hata = String(e.message || e); await kayitKaydet(kayit);
+      kayit.hata = String(e.message || e); if (D.kayit.has(id)) await kayitKaydet(kayit);
       tost('Yazıya çevrilemedi: ' + kayit.hata, 'kotu');
     }
     this.calisan = null; this.durum = { metin: '', oran: 0 }; this.bildir();

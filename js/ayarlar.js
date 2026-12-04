@@ -1,6 +1,6 @@
 // Kürsü Defteri — Ayarlar, Yedekleme, Takvim aktarımı, Yardım
-import { h, ikon, bosalt, tost, alan, onayla, secenekler, secimDugmeleri, AYLAR, bugun, uzunTarih, kisaTarih, boyutYaz, paylasVeyaIndir, indir, dosyaSec, sade } from './ortak.js';
-import { D, db, DEPOLAR, ayarYaz, depolama, kaliciIste, yukle, etkTopluKaydet, kayitSesiniSil, gecmisMi, VARSAYILAN_AYAR } from './veri.js';
+import { h, ikon, bosalt, tost, alan, onayla, secenekler, secimDugmeleri, AYLAR, bugun, uzunTarih, kisaTarih, boyutYaz, paylasVeyaIndir, indir, dosyaSec, sade, mobilMi } from './ortak.js';
+import { D, db, DEPOLAR, ayarYaz, depolama, kaliciIste, yukle, etkTopluKaydet, kayitSesiniSil, gecmisMi, VARSAYILAN_AYAR, TURLER, etkSirala } from './veri.js';
 import { MODELLER, gpuVar, desifre } from './ses.js';
 import { git, kart, bos } from './bilesenler.js';
 import { icsOku, icsUret, hatirlatmaPenceresi } from './ics.js';
@@ -51,6 +51,7 @@ export function ayarlarSayfasi() {
   } }, ikon('zil'), 'Uygulama bildirimlerine izin ver');
   govde.appendChild(kart('Hatırlatmalar', h('div', { class: 'form' },
     alan('Yeni etkinliklerde varsayılan hatırlatma', hat),
+    h('label', { class: 'alan onay-alan' }, h('input', { type: 'checkbox', checked: D.ayar.notHatirlat !== false, onchange: ev => yaz('notHatirlat', ev.target.checked) }), h('span', null, 'Ders ve programdan 15 dakika sonra “Ne anlattınız?” diye hatırlat')),
     h('p', { class: 'soluk kucuk' }, 'Uygulama ücretsiz olduğu ve sunucu kullanmadığı için, uygulama kapalıyken uyarıyı telefonunuzun kendi takvimi verir. Etkinlik sayfasındaki “Telefona hatırlatma” düğmesi bunu bir dokunuşla kurar. Uygulama açıkken ayrıca ekranda bildirim gösterilir.'),
     'Notification' in window && Notification.permission !== 'granted' ? bildirimD : h('p', { class: 'kucuk' }, 'Notification' in window ? 'Uygulama bildirimleri açık.' : ''))));
   // Ses
@@ -142,31 +143,81 @@ export async function yedekOku(dosya) {
 }
 export async function yedekYukle(f, baslik, veriOfs, kip) {
   const v = baslik.veri;
-  if (kip === 'degistir') for (const d of DEPOLAR) await db.temizle(d);
-  for (const d of ['etkinlikler', 'dersler', 'isler', 'kayitlar']) if (v[d]?.length) await db.topluKoy(d, v[d]);
-  for (const a of v.ayarlar || []) if (kip === 'degistir' || ['donemler', 'ad', 'yilBasi'].includes(a.anahtar)) await db.koy('ayarlar', a);
+  // 1) Önce her şeyi oku ve hazırla: dosya bozuksa bu cihazdaki verilere dokunmadan dur
+  const medya = [];
   for (const m of baslik.medya || []) {
     const k = { ...m.kayit };
     // Blob'u belleğe al: seçilen dosyanın referansı sonradan geçersiz olabilir
     for (const [alanAd, o] of Object.entries(m.alanlar)) k[alanAd] = new Blob([await f.slice(veriOfs + o.ofs, veriOfs + o.ofs + o.uzun).arrayBuffer()], { type: o.tip });
-    await db.koy(m.depo, k);
+    medya.push({ depo: m.depo, k });
+  }
+  const kayitlar = (v.kayitlar || []).map(k => k.sesYedekteYok && !k.sesSilindi ? { ...k, sesSilindi: true, sesYedekteYok: undefined } : k);
+  const haritalar = { etkinlikler: D.etk, dersler: D.ders, isler: D.is, kayitlar: D.kayit };
+  const yaz = { etkinlikler: v.etkinlikler || [], dersler: v.dersler || [], isler: v.isler || [], kayitlar };
+  const korunanKayit = new Set();
+  if (kip !== 'degistir') {
+    // Birleştir: bu cihazda daha yeni hâli olan kayıtların üzerine yazma
+    for (const d of Object.keys(yaz)) yaz[d] = yaz[d].filter(x => {
+      const yerel = haritalar[d].get(x.id);
+      const kal = !yerel || (x.guncelleme || 0) > (yerel.guncelleme || 0);
+      if (!kal && d === 'kayitlar') korunanKayit.add(x.id);
+      return kal;
+    });
+  }
+  // 2) Yaz
+  if (kip === 'degistir') for (const d of DEPOLAR) await db.temizle(d);
+  for (const d of Object.keys(yaz)) if (yaz[d].length) await db.topluKoy(d, yaz[d]);
+  for (const a of v.ayarlar || []) if (kip === 'degistir' || ['donemler', 'ad', 'yilBasi'].includes(a.anahtar)) await db.koy('ayarlar', a);
+  for (const { depo, k } of medya) {
+    if (depo === 'parcalar' && korunanKayit.has(k.kayitId) && !D.kayit.get(k.kayitId)?.sesSilindi) continue;
+    await db.koy(depo, k);
   }
   await yukle();
 }
+/* ---------- Excel (CSV) ---------- */
+function csv(satirlar) {
+  const hucre = v => { let t = v == null ? '' : String(v); if (t.length > 32000) t = t.slice(0, 32000) + '…'; if (/^[=+\-@]/.test(t)) t = "'" + t; return /[";\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  return new Blob(['\ufeff' + satirlar.map(r => r.map(hucre).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+}
+function etkinlikTablosu() {
+  const yazilar = new Map();
+  for (const k of D.kayit.values()) if (k.metin) yazilar.set(k.etkinlikId, (yazilar.get(k.etkinlikId) ? yazilar.get(k.etkinlikId) + '\n\n' : '') + k.metin);
+  const r = [['Tarih', 'Başlangıç', 'Bitiş', 'Tür', 'Ders', 'Başlık', 'Kurum', 'Yer', 'Grup/Sınıf', 'Konular', 'Ne anlattım', 'Örnekler', 'Katılımcı', 'Değerlendirme', 'Etiketler', 'Ses yazısı', 'Fotoğraf', 'Hazırlık', 'Durum']];
+  [...D.etk.values()].sort(etkSirala).forEach(e => {
+    const a = e.anlatim || {}, d = e.dersId && D.ders.get(e.dersId);
+    r.push([e.tarih, e.tumGun ? '' : e.bas || '', e.tumGun ? '' : e.bit || '', (TURLER[e.tur] || TURLER.diger).ad, d ? d.ad : '', e.baslik, e.kurum, e.yer, e.grup,
+      (a.konular || []).join(', '), a.metin, (a.ornekler || []).join(', '), a.katilimci, a.degerlendirme, (a.etiketler || []).join(', '), yazilar.get(e.id) || '', D.fotoSay.get(e.id) || '', e.hazirlik, e.iptal ? 'İptal' : '']);
+  });
+  return csv(r);
+}
+function isTablosu() {
+  const r = [['İş', 'Tarih', 'Saat', 'Liste', 'Önemli', 'Tekrar', 'Not', 'Durum', 'Tamamlanma']];
+  const TK = { yok: '', gun: 'Her gün', hafta: 'Her hafta', ay: 'Her ay' };
+  [...D.is.values()].sort((a, b) => (a.tarih || '9').localeCompare(b.tarih || '9')).forEach(i => r.push([i.baslik, i.tarih, i.saat, i.liste, i.onemli ? 'Evet' : '', TK[i.tekrar] || '', i.not, i.bitti ? 'Tamamlandı' : 'Bekliyor', i.bittiZaman ? new Date(i.bittiZaman).toLocaleString('tr-TR') : '']));
+  return csv(r);
+}
+
 export function yedekSayfasi() {
   const govde = h('div', { class: 'sayfa-ic dar' });
   const son = D.ayar.sonYedek;
   govde.appendChild(h('div', { class: 'serit ' + (son && Date.now() - son < 14 * 864e5 ? 'iyi' : 'uyari') }, ikon('bilgi'),
     h('div', null, h('b', null, 'Verileriniz yalnız bu cihazda saklanır.'), h('span', null, ' Telefon kaybolur ya da değişirse kaybolmasın diye ara sıra yedek alıp Google Drive, iCloud ya da e-postanıza kaydedin. ' + (son ? `Son yedek: ${new Date(son).toLocaleString('tr-TR')}.` : 'Henüz yedek alınmadı.')))));
-  const durum = h('p', { class: 'soluk kucuk' });
+  const durum = h('div', { class: 'soluk kucuk' });
   const yedekAl = async medyali => {
     durum.textContent = 'Yedek hazırlanıyor…';
     try {
       const b = await yedekOlustur(medyali);
       const ad = `Kürsü Defteri Yedek ${bugun()}${medyali ? '' : ' (yalnız yazılar)'}.kursu`;
-      await paylasVeyaIndir(b, ad, 'Kürsü Defteri yedeği');
-      await ayarYaz('sonYedek', Date.now());
-      durum.textContent = `Yedek hazır: ${boyutYaz(b.size)}. Dosyayı güvenli bir yere kaydedin.`;
+      const gonder = async () => {
+        if (!await paylasVeyaIndir(b, ad, 'Kürsü Defteri yedeği')) { durum.textContent = 'Yedek kaydedilmedi. Tekrar denemek için düğmeye dokunun.'; return; }
+        await ayarYaz('sonYedek', Date.now());
+        bosalt(durum).append(`Yedek gönderildi (${boyutYaz(b.size)}). Dosyayı Drive, iCloud ya da e-postanızda sakladığınızdan emin olun.`);
+      };
+      if (mobilMi()) {
+        // telefonda paylaşım menüsü yeni bir dokunuşla açılmalı
+        bosalt(durum).append(h('div', { class: 'bilgi-kutu iyi' }, ikon('tamam'), h('div', null, `Yedek hazır (${boyutYaz(b.size)}).`,
+          h('div', null, h('button', { class: 'dugme ana', style: 'margin-top:8px', onclick: () => gonder().catch(er => { durum.textContent = 'Gönderilemedi: ' + er.message; }) }, ikon('yedek'), 'Kaydet / gönder')))));
+      } else await gonder();
     } catch (e) { durum.textContent = 'Yedek alınamadı: ' + e.message; }
   };
   govde.appendChild(kart('Yedek al', h('div', { class: 'form' },
@@ -174,6 +225,11 @@ export function yedekSayfasi() {
       h('button', { class: 'secenek', onclick: () => yedekAl(true) }, ikon('yedek'), h('span', null, h('b', null, 'Tam yedek'), h('small', null, 'Notlar, işler, dersler, ses kayıtları ve fotoğraflar. Dosya büyük olabilir.'))),
       h('button', { class: 'secenek', onclick: () => yedekAl(false) }, ikon('yazi'), h('span', null, h('b', null, 'Yalnız yazılar'), h('small', null, 'Ses ve fotoğraf hariç; çok küçük dosya. Sık almak için ideal.')))),
     durum)));
+  govde.appendChild(kart('Excel’e aktar', h('div', { class: 'form' },
+    h('p', { class: 'soluk kucuk' }, 'Arşivinizi Excel ya da Google E-Tablolar’da açılabilen bir tablo olarak indirin. Bu bir yedek değildir; geri yüklenemez.'),
+    h('div', { class: 'secenek-listesi' },
+      h('button', { class: 'secenek', onclick: () => paylasVeyaIndir(etkinlikTablosu(), `Kürsü Defteri Etkinlikler ${bugun()}.csv`, 'Kürsü Defteri etkinlikleri') }, ikon('takvim'), h('span', null, h('b', null, 'Etkinlikler ve notlar'), h('small', null, 'Tarih, kurum, konular, anlatılanlar, örnekler, ses yazıları…'))),
+      h('button', { class: 'secenek', onclick: () => paylasVeyaIndir(isTablosu(), `Kürsü Defteri İşler ${bugun()}.csv`, 'Kürsü Defteri işleri') }, ikon('is'), h('span', null, h('b', null, 'İşler'), h('small', null, 'Yapılacaklar ve tamamlananlar')))))));
   const geriDurum = h('div');
   govde.appendChild(kart('Yedekten geri yükle', h('div', { class: 'form' },
     h('p', { class: 'soluk kucuk' }, 'Yeni telefona geçerken ya da bilgisayarda da kullanmak için: yedek dosyasını seçin.'),
@@ -184,7 +240,7 @@ export function yedekSayfasi() {
         const { baslik, veriOfs } = await yedekOku(f);
         const v = baslik.veri;
         const s = await secenekler('Yedek nasıl yüklensin?', [
-          { deger: 'birlestir', ad: 'Birleştir (önerilen)', aciklama: `${new Date(baslik.tarih).toLocaleString('tr-TR')} tarihli yedek: ${v.etkinlikler.length} etkinlik, ${v.dersler.length} ders, ${v.isler.length} iş${baslik.medyali ? ', ' + baslik.medya.length + ' ses/foto parçası' : ''}. Bu cihazdakiler korunur.`, ikon: 'yukle' },
+          { deger: 'birlestir', ad: 'Birleştir (önerilen)', aciklama: `${new Date(baslik.tarih).toLocaleString('tr-TR')} tarihli yedek: ${v.etkinlikler.length} etkinlik, ${v.dersler.length} ders, ${v.isler.length} iş${baslik.medyali ? ', ' + baslik.medya.length + ' ses/foto parçası' : ''}. Bu cihazdakiler korunur; aynı kaydın daha yeni hâli bu cihazdaysa o kalır.`, ikon: 'yukle' },
           { deger: 'degistir', ad: 'Bu cihazdakileri sil, yedeği yükle', aciklama: 'Bu cihazdaki tüm veriler yedektekilerle değiştirilir.', ikon: 'sil', tehlike: true }]);
         if (!s) return;
         if (s === 'degistir' && !await onayla('Bu cihazdaki tüm veriler silinip yedek yüklenecek. Emin misiniz?', { evet: 'Evet, değiştir', tehlikeli: true })) return;
@@ -236,6 +292,9 @@ export function takvimAktarSayfasi() {
 export function yardimSayfasi() {
   const soru = (s, ...c) => h('details', { class: 'sss' }, h('summary', null, s), h('div', null, c));
   const govde = h('div', { class: 'sayfa-ic dar' },
+    kart('Resimli kullanım kılavuzu', h('div', null,
+      h('p', { class: 'soluk' }, 'Bütün ekranların ekran görüntüleriyle anlatıldığı 7 sayfalık kılavuz (PDF, 1 MB).'),
+      h('a', { class: 'dugme ana', href: 'kilavuz.pdf', target: '_blank', rel: 'noopener' }, ikon('kitap'), 'Kılavuzu aç'))),
     kart('Uygulamayı telefona kurun', h('div', null,
       h('p', null, h('b', null, 'iPhone: '), 'Safari’de bu sayfayı açın › alttaki Paylaş düğmesi › “Ana Ekrana Ekle”.'),
       h('p', null, h('b', null, 'Android: '), 'Chrome’da bu sayfayı açın › sağ üstteki üç nokta › “Ana ekrana ekle” ya da “Uygulamayı yükle”.'),

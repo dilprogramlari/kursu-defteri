@@ -195,6 +195,7 @@ export function etkinlikSayfasi(p) {
     e.hatirlatma != null && !gecmis ? bilgi('zil', hatirlatmaYazi(e.hatirlatma)) : null,
     h('div', { class: 'etk-eylemler' },
       h('button', { class: 'dugme kucuk ikincil', onclick: () => etkinlikFormu(e) }, ikon('duzenle'), 'Düzenle'),
+      h('button', { class: 'dugme kucuk ikincil', title: 'Aynı bilgilerle başka bir tarihe ya da yere yeni etkinlik', onclick: () => etkinlikFormu(null, { kopya: e }) }, ikon('kopya'), 'Çoğalt'),
       !gecmis ? h('button', { class: 'dugme kucuk ikincil', onclick: () => hatirlatmaPenceresi(e) }, ikon('zil'), 'Telefona hatırlatma') : null,
       h('button', { class: 'dugme kucuk ikincil', onclick: () => isFormu(null, { etkinlikId: e.id, tarih: e.tarih <= bugun() ? bugun() : e.tarih }) }, ikon('is'), 'İş ekle'),
       h('button', { class: 'dugme kucuk tehlike-cerceve', onclick: async () => { if (await etkinlikSilSor(e)) history.length > 1 ? history.back() : git('#/bugun'); } }, ikon('sil')))));

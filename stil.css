@@ -398,6 +398,8 @@ input[type=date], input[type=time] { -webkit-appearance: none; appearance: none;
 #tost.gorunur { opacity: 1; transform: translate(-50%, 0); }
 #tost.iyi { background: var(--iyi); color: #fff; }
 #tost.kotu { background: var(--tehlike); color: #fff; }
+#tost.eylemli { pointer-events: auto; display: flex; align-items: center; gap: 14px; text-align: left; }
+.tost-eylem { background: none; border: 0; color: inherit; font: 700 .9rem inherit; text-decoration: underline; text-underline-offset: 3px; padding: 6px 2px; cursor: pointer; white-space: nowrap; }
 @media (min-width: 960px) { #tost { bottom: 24px; left: calc(50% + 124px); } }
 
 /* ---------- Dersler ---------- */

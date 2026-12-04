@@ -49,7 +49,7 @@ export function dersFormuSayfasi(p) {
   let onerilen = varsDonem;
   if (kopyaKaynak) { const i = donemler.findIndex(x => x.ad === kopyaKaynak.donem); onerilen = donemler[i + 1] || varsDonem; }
   else if (!mevcut) { const i = donemler.findIndex(x => x.ad === varsDonem.ad); if (gunEkle(bugun(), 21) > varsDonem.bit && donemler[i + 1]) onerilen = donemler[i + 1]; }
-  const d = mevcut ? JSON.parse(JSON.stringify(mevcut)) : kopyaKaynak ? { ...JSON.parse(JSON.stringify(kopyaKaynak)), id: undefined, donem: onerilen.ad, basTarih: onerilen.bas, bitTarih: onerilen.bit, tatiller: [] }
+  const d = mevcut ? JSON.parse(JSON.stringify(mevcut)) : kopyaKaynak ? { ...JSON.parse(JSON.stringify(kopyaKaynak)), id: undefined, donem: onerilen.ad, basTarih: onerilen.bas, bitTarih: onerilen.bit, tatiller: [], silinenler: [] }
     : { ad: '', kod: '', kurum: ([...D.ders.values()].sort((a, b) => (b.olusturma || 0) - (a.olusturma || 0))[0] || {}).kurum || '', grup: '', donem: onerilen.ad, basTarih: onerilen.bas, bitTarih: onerilen.bit, saatler: [{ gun: 1, bas: '09:00', bit: '10:50', yer: '' }], tatiller: [], hatirlatma: null, not: '' };
   const g = {
     ad: h('input', { type: 'text', value: d.ad, placeholder: 'Ör. Eğitim Psikolojisi', required: true, list: 'dl-dersad', autocomplete: 'off' }),
@@ -311,7 +311,7 @@ export function menuSayfasi() {
       oge('#/ara', 'ara', 'Ara', 'Notlar ve ses yazıları dahil')),
     h('h3', { class: 'menu-baslik' }, 'Uygulama'),
     h('div', { class: 'kart menu-grup' },
-      oge('#/yedek', 'yedek', 'Yedekle ve geri yükle', D.ayar.sonYedek ? 'Son yedek: ' + new Date(D.ayar.sonYedek).toLocaleDateString('tr-TR') : 'Henüz yedek alınmadı'),
+      oge('#/yedek', 'yedek', 'Yedek, geri yükleme ve Excel', D.ayar.sonYedek ? 'Son yedek: ' + new Date(D.ayar.sonYedek).toLocaleDateString('tr-TR') : 'Henüz yedek alınmadı'),
       oge('#/takvim-aktar', 'takvim', 'Takvim aktarımı', 'Google / iPhone takviminden al, takvime gönder'),
       oge('#/ayarlar', 'ayar', 'Ayarlar', 'Dönemler, ses, görünüm'),
       oge('#/yardim', 'bilgi', 'Nasıl kullanılır?', 'Kısa kılavuz')));

@@ -53,6 +53,7 @@ export const VARSAYILAN_AYAR = {
   donemler: [{ ad: 'Güz', bas: '09-01', bit: '01-31' }, { ad: 'Bahar', bas: '02-01', bit: '06-30' }, { ad: 'Yaz', bas: '07-01', bit: '08-31' }],
   yilBasi: '09-01',
   hatirlatma: 60,
+  notHatirlat: true,
   sesKalite: 'konusma',
   sesSil: false,
   model: 'dengeli',
@@ -115,6 +116,12 @@ export async function etkTopluKaydet(liste) {
   bildir('etk');
 }
 export async function etkSil(id) {
+  const ev = D.etk.get(id);
+  if (ev && ev.dersId && D.ders.has(ev.dersId) && ev.bas) { // ders oturumu silindi: takvim yeniden üretilince geri gelmesin
+    const d = D.ders.get(ev.dersId);
+    d.silinenler = [...new Set([...(d.silinenler || []), ev.tarih + '|' + ev.bas])];
+    await db.koy('dersler', d);
+  }
   // bağlı ses ve fotoğrafları da sil
   for (const k of [...D.kayit.values()].filter(k => k.etkinlikId === id)) await kayitSil(k.id);
   const fotolar = await db.indeksAnahtar('fotolar', 'etkinlikId', id);
@@ -289,21 +296,29 @@ export async function dersTakvimeIsle(ders, { bugundenItibaren = true } = {}) {
   const tatil = new Set((ders.tatiller || []).filter(Boolean));
   const baslangic = bugundenItibaren ? (ders.basTarih > bugun() ? ders.basTarih : bugun()) : ders.basTarih;
   const mevcut = dersOturumlari(ders.id);
-  const korunan = mevcut.filter(e => e.tarih < baslangic || anlatimVar(e) || D.fotoSay.get(e.id) || e.elleDegisti || etkKayitlari(e.id).length);
+  const bagliIs = new Set([...D.is.values()].map(i => i.etkinlikId).filter(Boolean));
+  const korunan = mevcut.filter(e => e.tarih < baslangic || anlatimVar(e) || D.fotoSay.get(e.id) || e.elleDegisti || e.iptal || e.hazirlik || bagliIs.has(e.id) || etkKayitlari(e.id).length);
   const silinecek = mevcut.filter(e => !korunan.includes(e));
   for (const e of silinecek) { D.etk.delete(e.id); }
   if (silinecek.length) await db.topluSil('etkinlikler', silinecek.map(e => e.id));
   const anahtar = e => e.tarih + '|' + e.bas;
   const var_ = new Set(korunan.map(anahtar));
+  const silinmis = new Set(ders.silinenler || []); // kullanıcının bilerek sildiği oturumlar geri gelmesin
   const yeni = [];
   if (ders.basTarih && ders.bitTarih && ders.saatler?.length) {
     for (let t = baslangic; t <= ders.bitTarih; t = gunEkle(t, 1)) {
       if (tatil.has(t)) continue;
       const g = haftaGunu(t);
-      for (const s of ders.saatler) {
-        if (+s.gun !== g || !s.bas) continue;
+      const gunSaatleri = ders.saatler.filter(s => +s.gun === g && s.bas);
+      if (!gunSaatleri.length) continue;
+      // o gün korunan ama yeni saatlerle birebir eşleşmeyen oturumlar (ör. elle saati değiştirilmiş) bir saatin yerini tutar
+      let artan = korunan.filter(k => k.tarih === t && !gunSaatleri.some(s => s.bas === k.bas)).length;
+      for (const s of gunSaatleri) {
+        if (silinmis.has(t + '|' + s.bas)) continue;
+        if (var_.has(t + '|' + s.bas)) continue;
+        if (artan > 0) { artan--; continue; }
         const e = { tur: 'ders', dersId: ders.id, seriId: ders.id, baslik: ders.ad, kurum: ders.kurum || '', yer: s.yer || ders.yer || '', grup: ders.grup || '', tarih: t, bas: s.bas, bit: s.bit || '', tumGun: false, hatirlatma: ders.hatirlatma ?? null, hazirlik: '' };
-        if (!var_.has(anahtar(e))) yeni.push(e);
+        yeni.push(e);
       }
     }
   }

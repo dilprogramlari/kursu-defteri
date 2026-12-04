@@ -140,18 +140,21 @@ export function zamanNesne(tarih, saat) { const d = tarihNesne(tarih); const dk 
 
 /* ---------- Bildirim balonu ---------- */
 let tostZaman;
-export function tost(metin, tur = '') {
+export function tost(metin, tur = '', eylem) {
   let t = $('#tost');
   if (!t) { t = h('div', { id: 'tost', role: 'status', 'aria-live': 'polite' }); document.body.appendChild(t); }
-  t.textContent = metin; t.className = 'gorunur ' + tur;
-  clearTimeout(tostZaman); tostZaman = setTimeout(() => { t.className = ''; }, 2600);
+  t.textContent = metin; t.className = 'gorunur ' + tur + (eylem ? ' eylemli' : '');
+  if (eylem) t.appendChild(h('button', { type: 'button', class: 'tost-eylem', onclick: () => { t.className = ''; clearTimeout(tostZaman); eylem.fn(); } }, eylem.ad));
+  clearTimeout(tostZaman); tostZaman = setTimeout(() => { t.className = ''; }, eylem ? 6000 : 2600);
 }
 
 /* ---------- Alt pencere (sheet) ---------- */
 export function pencere(baslik, icerik, { genis = false, kapaninca } = {}) {
   const arka = h('div', { class: 'perde' });
   const kutu = h('div', { class: 'pencere' + (genis ? ' genis' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': baslik || '' });
-  const kapat = () => { arka.classList.add('kapaniyor'); setTimeout(() => arka.remove(), 180); document.removeEventListener('keydown', tus); kapaninca && kapaninca(); };
+  let kapandi = false;
+  const kapat = () => { if (kapandi) return; kapandi = true; arka.classList.add('kapaniyor'); setTimeout(() => arka.remove(), 180); document.removeEventListener('keydown', tus); window.removeEventListener('hashchange', kapat); kapaninca && kapaninca(); };
+  window.addEventListener('hashchange', kapat); // başka sayfaya geçilince (geri tuşu dâhil) pencere kapansın
   const tus = e => { if (e.key === 'Escape') kapat(); };
   ekle(kutu, [
     h('div', { class: 'pencere-tutamak' }),
@@ -207,20 +210,27 @@ export function indir(blob, ad) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+export const mobilMi = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** Telefonda paylaşım menüsünü açar, bilgisayarda indirir. Kullanıcı vazgeçerse false döner. */
 export async function paylasVeyaIndir(blob, ad, baslik) {
   try {
     const dosya = new File([blob], ad, { type: blob.type || 'application/octet-stream' });
-    if (navigator.canShare && navigator.canShare({ files: [dosya] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    if (navigator.canShare && navigator.canShare({ files: [dosya] }) && mobilMi()) {
       await navigator.share({ files: [dosya], title: baslik || ad });
-      return;
+      return true;
     }
-  } catch (e) { if (e && e.name === 'AbortError') return; }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return false;
+    if (e && e.name === 'NotAllowedError') throw e; // dokunuş süresi geçti: çağıran yeni bir düğme göstersin
+  }
   indir(blob, ad);
+  return true;
 }
 export function dosyaSec(accept, coklu = false, capture) {
   return new Promise(coz => {
     const i = h('input', { type: 'file', accept, multiple: coklu, capture, style: 'display:none' });
     i.addEventListener('change', () => { coz([...i.files]); i.remove(); });
+    i.addEventListener('cancel', () => { coz([]); i.remove(); });
     document.body.appendChild(i); i.click();
   });
 }

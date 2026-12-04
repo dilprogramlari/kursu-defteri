@@ -21,7 +21,7 @@ function kapsamFiltre(kapsam) {
   if (kapsam === 'dersler') return { ad: 'Derslerim', f: e => e.tur === 'ders' };
   if (kapsam === 'programlar') return { ad: 'Programlarım', f: e => e.tur === 'program' };
   if (kapsam.startsWith('ders:')) { const d = D.ders.get(kapsam.slice(5)); return { ad: d ? d.ad + (d.grup ? ' — ' + d.grup : '') : 'Ders', ders: d, f: e => e.dersId === kapsam.slice(5) }; }
-  if (kapsam.startsWith('kurum:')) { const k = sade(decodeURIComponent(kapsam.slice(6))); return { ad: decodeURIComponent(kapsam.slice(6)), f: e => sade(e.kurum) === k }; }
+  if (kapsam.startsWith('kurum:')) { const ad = kapsam.slice(6), k = sade(ad); return { ad, f: e => sade(e.kurum) === k }; }
   return { ad: 'Tüm derslerim ve programlarım', f: () => true };
 }
 
@@ -153,7 +153,7 @@ function wordIndir(belge, ad, donem) {
   const stil = `body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#222}h1{font-size:18pt;margin:0}h2{font-size:13pt;border-bottom:1px solid #999;margin-top:18pt}h3{font-size:11.5pt;color:#2f6f62}
   .ozet-kutular{margin:8pt 0}.ozet-kutu{display:inline-block;border:1px solid #ccc;padding:4pt 8pt;margin:2pt}.ozet-kutu b{font-size:13pt;display:block}
   table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:3pt 5pt;text-align:left;vertical-align:top}.rapor-oge{margin:6pt 0 10pt;padding-left:6pt;border-left:3px solid #2f6f62}.rapor-tarih{color:#555}.rapor-metin{white-space:pre-wrap}.soluk{color:#777}.rapor-etiket{color:#777;text-transform:uppercase;font-size:9pt;margin:0}`;
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${ad}</title><style>${stil}</style></head><body>${kopya.innerHTML}</body></html>`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${String(ad).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])}</title><style>${stil}</style></head><body>${kopya.innerHTML}</body></html>`;
   indir(new Blob(['﻿', html], { type: 'application/msword' }), `Rapor - ${ad} - ${donem}.doc`.replace(/[\\/:*?"<>|]+/g, ' '));
   tost('Word dosyası indirildi.', 'iyi');
 }

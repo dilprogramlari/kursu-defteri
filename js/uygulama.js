@@ -2,7 +2,7 @@
 import { h, ikon, bosalt, ekle, $, tost, sureYaz, bugun, zamanNesne, dakika, dkSaat } from './ortak.js';
 import { D, yukle, degisince, kaliciIste, notBekleniyor } from './veri.js';
 import { kaydedici, desifre } from './ses.js';
-import { googleDonusu, googleBagli, anahtarGecerli, bekleyenVar, googleEsitle } from './google.js';
+import { googleDonusu, googleBagli, anahtarGecerli, bekleyenVar, googleEsitle, ayriPencere } from './google.js';
 import { hizliEkle, git } from './bilesenler.js';
 import { bugunSayfasi, takvimSayfasi, etkinlikSayfasi, islerSayfasi } from './sayfalar-a.js';
 import { derslerSayfasi, dersFormuSayfasi, dersSayfasi, yerlerSayfasi, yerSayfasi, anlattiklarimSayfasi, araSayfasi, menuSayfasi } from './sayfalar-b.js';
@@ -222,11 +222,21 @@ async function baslat() {
   durumCiz();
   setInterval(hatirlatmaKontrol, 30000); hatirlatmaKontrol();
   // Google Takvim: açılışta, uygulamaya dönünce ve buradaki değişikliklerden sonra eşitle
-  if (googleDondu) googleEsitle();
+  if (googleDondu) googleEsitle().then(() => { if (ayriPencere) tost('Google Takvim bağlandı. Bu pencereyi “Bitti” ile kapatıp ana ekrandaki uygulamaya dönebilirsiniz.', 'iyi', { ad: 'Tamam', fn: () => {} }); });
   else if (googleBagli() && anahtarGecerli()) googleEsitle({ sessiz: true });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && googleBagli() && anahtarGecerli() && Date.now() - (D.ayar.googleSonEsitleme || 0) > 10 * 60e3) googleEsitle({ sessiz: true });
   });
+  // iPhone ana ekran uygulaması: Google girişi ayrı bir Safari penceresinde biter. O pencere yeni anahtarı
+  // yazınca bu sayfa onu görür ve kendini yeniler (bağlantı bilgisi veritabanından yeniden okunur).
+  let sonAnahtar = localStorage.getItem('kursu-defteri-google');
+  const anahtarDegistiMi = () => {
+    const a = localStorage.getItem('kursu-defteri-google');
+    if (a && a !== sonAnahtar && !mesgul()) { sonAnahtar = a; location.reload(); }
+  };
+  window.addEventListener('storage', e => { if (e.key === 'kursu-defteri-google') anahtarDegistiMi(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') anahtarDegistiMi(); });
+  window.addEventListener('focus', anahtarDegistiMi);
   // gün değişince ana sayfayı tazele
   let gun = bugun();
   setInterval(() => { if (bugun() !== gun) { gun = bugun(); ciz({ kaydirmaKoru: true }); } }, 60000);

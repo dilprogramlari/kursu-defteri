@@ -12,19 +12,32 @@ const GERI_GUN = 30, ILERI_GUN = 400;
 // Yalnız yerel denemede sahte sunucu adresi kullanılabilir
 const yerelMi = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const API = (yerelMi && localStorage.getItem('kd-google-api')) || 'https://www.googleapis.com/calendar/v3';
+const GIRIS = (yerelMi && localStorage.getItem('kd-google-giris')) || 'https://accounts.google.com/o/oauth2/v2/auth';
+const DURUM = 'kd-google-durum';
 
+export let ayriPencere = false;
+const anaEkrandaMi = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const googleHazir = () => !!GOOGLE_ISTEMCI_KIMLIGI;
 function oturum() { try { return JSON.parse(localStorage.getItem(ANAHTAR) || 'null'); } catch (e) { return null; } }
 export function anahtarGecerli() { const o = oturum(); return !!(o && o.token && o.bitis - 60000 > Date.now()); }
 export const googleBagli = () => !!D.ayar.googleBagli;
-const donusAdresi = () => location.origin + location.pathname;
+// Kayıtlı dönüş adresi her zaman klasör adresidir (…/kursu-defteri/); index.html ile açılsa da aynı kalır
+const donusAdresi = () => location.origin + location.pathname.replace(/index\.html$/, '');
+// iPhone'da ana ekrandan açılan uygulama Google sayfasını ayrı bir pencerede açar; dönüşte oturum belleği
+// (sessionStorage) boş gelebilir. Bu yüzden giriş bilgisi kısa süreliğine kalıcı belleğe de yazılır.
+function durumYaz(v) { const m = JSON.stringify({ ...v, zaman: Date.now() }); sessionStorage.setItem(DURUM, m); localStorage.setItem(DURUM, m); }
+function durumAl() {
+  let v = null;
+  for (const depo of [sessionStorage, localStorage]) { try { v = v || JSON.parse(depo.getItem(DURUM) || 'null'); } catch (e) { /* */ } depo.removeItem(DURUM); }
+  return v && Date.now() - (v.zaman || 0) < 30 * 60000 ? v : null;
+}
 
 /** Google'ın izin sayfasına gider. sessiz: daha önce izin verildiyse soru sormadan yeni anahtar alır */
 export function googleGiris({ sessiz = false } = {}) {
   if (!googleHazir()) { tost('Google bağlantısı henüz kurulmadı.', 'kotu'); return; }
   const durum = yeniId();
-  sessionStorage.setItem('kd-google-durum', JSON.stringify({ durum, geri: location.hash || '#/bugun', sessiz }));
-  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  durumYaz({ durum, geri: location.hash || '#/bugun', sessiz, anaEkran: anaEkrandaMi() });
+  const u = new URL(GIRIS);
   const p = { client_id: GOOGLE_ISTEMCI_KIMLIGI, redirect_uri: donusAdresi(), response_type: 'token', scope: KAPSAM, include_granted_scopes: 'true', state: durum };
   if (sessiz) { p.prompt = 'none'; if (D.ayar.googleEposta) p.login_hint = D.ayar.googleEposta; }
   Object.entries(p).forEach(([k, v]) => u.searchParams.set(k, v));
@@ -36,10 +49,12 @@ export async function googleDonusu() {
   const h = location.hash.slice(1);
   if (!/(^|&)(access_token|error)=/.test(h)) return false;
   const q = new URLSearchParams(h);
-  let bek = null; try { bek = JSON.parse(sessionStorage.getItem('kd-google-durum') || 'null'); } catch (e) { /* */ }
-  sessionStorage.removeItem('kd-google-durum');
+  const bek = durumAl();
   history.replaceState(null, '', location.pathname + location.search + ((bek && bek.geri) || '#/bugun'));
-  if (!bek || q.get('state') !== bek.durum) { tost('Google girişi doğrulanamadı. Lütfen tekrar deneyin.', 'kotu'); return false; }
+  if (!bek || q.get('state') !== bek.durum) {
+    tost(anaEkrandaMi() ? 'Google girişi doğrulanamadı. Lütfen tekrar deneyin.' : 'Google girişi doğrulanamadı. Uygulamayı ana ekrandan açtıysanız bu pencereyi kapatıp uygulamadan yeniden deneyin.', 'kotu');
+    return false;
+  }
   if (q.get('error')) {
     if (bek.sessiz) { googleGiris({ sessiz: false }); return false; } // sessiz yenileme olmadı: izin sayfasını göster
     tost(q.get('error') === 'access_denied' ? 'Google bağlantısına izin verilmedi.' : 'Google girişi tamamlanamadı.', 'kotu');
@@ -59,6 +74,8 @@ export async function googleDonusu() {
     const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + q.get('access_token') } });
     if (r.ok) { const b = await r.json(); if (b.email) await ayarYaz('googleEposta', b.email); }
   } catch (e) { /* e-posta yalnız gösterim için */ }
+  // Giriş ana ekran uygulamasından başladı ama dönüş ayrı Safari penceresine geldi
+  if (bek.anaEkran && !anaEkrandaMi()) ayriPencere = true;
   return true;
 }
 
@@ -67,6 +84,7 @@ export async function googleBaglantiKes() {
   if (o && o.token) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(o.token), { method: 'POST' }).catch(() => {});
   localStorage.removeItem(ANAHTAR);
   await ayarYaz('googleBagli', false);
+  veriDegisti('google'); // Ayarlar kartı hemen “Bağlan” durumuna dönsün
 }
 
 class AnahtarGecti extends Error {}

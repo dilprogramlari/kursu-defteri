@@ -3,7 +3,7 @@ import { h, ikon, ekle, bosalt, pencere, onayla, secenekler, alan, secimDugmeler
   bugun, gunEkle, uzunTarih, kisaTarih, goreliGun, sade, kisalt, boyutYaz, sureYaz, dakika, dkSaat, yeniId, simdiSaat } from './ortak.js';
 import { D, TURLER, etkKaydet, etkTopluKaydet, etkSil, seriUret, isKaydet, isSil, isTamamla, kurumlar, benzersiz, oncekiler, tekrarUyarisi,
   anlatilanlar, etkKayitlari, notBekleniyor, kayitKaydet, kayitSil, kayitSesiniSil, kayitParcalari, etkFotolari, fotoKaydet, fotoSil, gecmisMi, anlatimVar, dersHaftasi, bosAnlatim } from './veri.js';
-import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre, telefonMu } from './ses.js';
+import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre, telefonMu, appleMi } from './ses.js';
 import { hatirlatmaPenceresi } from './ics.js';
 
 export const git = yol => { location.hash = yol; };
@@ -516,43 +516,108 @@ function yaziPenceresi(e, k) {
       h('button', { class: 'dugme ikincil', onclick: () => p.kapat() }, 'Kapat'),
       h('button', { class: 'dugme ana', onclick: async () => { k.metin = t.value; k.elleDuzeltildi = true; await kayitKaydet(k); p.kapat(); tost('Kaydedildi.', 'iyi'); } }, 'Kaydet'))), { genis: true });
 }
+// Ses çalar: önce tarayıcının kendi çaları (<audio>); dosyayı açamazsa (ör. iPhone'da eski WebM kayıtlar)
+// ses Web Audio ile çözülüp çalınır. iPhone'da ses her zaman hoparlörden verilir.
+let ortakBaglam = null;
+const baglam = () => { const C = window.AudioContext || window.webkitAudioContext; if (!ortakBaglam || ortakBaglam.state === 'closed') ortakBaglam = new C(); return ortakBaglam; };
+function hoparlorden() {
+  // mikrofon kullanıldıktan sonra iPhone sesi kulaklık hoparlörüne verir; çalarken “oynatma” kipine al
+  try { if (navigator.audioSession && !kaydedici.etkin) navigator.audioSession.type = 'playback'; } catch (e) { /* */ }
+}
 function oynatici(k) {
-  let ses = null, parcalar = null, sira = 0, urller = [];
+  let parcalar = null, sira = 0, urller = [], kip = 'ortam'; // 'ortam' = <audio>, 'web' = Web Audio
+  let ses = null; // <audio>
+  const w = { tamponlar: [], kaynak: null, bas: 0, konum: 0, caliyor: false, saat: null }; // Web Audio durumu
   const toplam = k.sure || 0;
   const cubuk = h('input', { type: 'range', min: 0, max: Math.max(1, Math.round(toplam)), value: 0, step: 1, 'aria-label': 'Konum' });
   const zaman = h('small', { class: 'oynat-zaman' }, `0:00 / ${sureYaz(toplam)}`);
   const d = h('button', { class: 'ikon-dugme oynat-dugme', 'aria-label': 'Oynat' }, ikon('oynat'));
   const onceki = n => parcalar.slice(0, n).reduce((t, p) => t + (p.sure || 0), 0);
+  const dugme = calar => bosalt(d).appendChild(ikon(calar ? 'duraklat' : 'oynat'));
+  const goster = t => { cubuk.value = Math.round(t); zaman.textContent = `${sureYaz(t)} / ${sureYaz(toplam)}`; };
+  const isaretle = calar => { if (calar) el.dataset.caliyor = '1'; else { delete el.dataset.caliyor; document.dispatchEvent(new Event('ses-durdu')); } };
+
+  /* ---- Web Audio yedek çalar ---- */
+  async function tampon(n) {
+    if (!w.tamponlar[n]) {
+      const ab = await parcalar[n].blob.arrayBuffer();
+      w.tamponlar[n] = await new Promise((coz, red) => { const p = baglam().decodeAudioData(ab, coz, red); if (p && p.then) p.then(coz, red); });
+    }
+    return w.tamponlar[n];
+  }
+  function webDur() {
+    if (w.kaynak) { w.kaynak.onended = null; try { w.kaynak.stop(); } catch (e) { /* */ } w.kaynak = null; }
+    if (w.caliyor) w.konum += baglam().currentTime - w.bas;
+    w.caliyor = false; clearInterval(w.saat); isaretle(false);
+  }
+  async function webCal(n, konum) {
+    webDur();
+    sira = n; w.konum = konum || 0;
+    let b;
+    try { b = await tampon(n); }
+    catch (e) { dugme(false); tost('Bu ses dosyası bu cihazda açılamadı. Menüden “Sesi paylaş / indir” ile dosyayı alabilirsiniz.', 'kotu'); return; }
+    const c = baglam(); const src = c.createBufferSource(); src.buffer = b; src.connect(c.destination);
+    src.onended = () => {
+      if (!w.caliyor) return;
+      w.caliyor = false; clearInterval(w.saat); w.kaynak = null;
+      if (sira < parcalar.length - 1) webCal(sira + 1, 0); else { sira = 0; w.konum = 0; dugme(false); goster(0); isaretle(false); }
+    };
+    src.start(0, Math.min(w.konum, Math.max(0, b.duration - 0.05)));
+    w.kaynak = src; w.bas = c.currentTime; w.caliyor = true; dugme(true); isaretle(true);
+    w.saat = setInterval(() => goster(onceki(sira) + w.konum + (c.currentTime - w.bas)), 250);
+  }
+  let istendi = false; // kullanıcı oynat'a dokundu mu (hazırlıktaki hata kendiliğinden çalmasın)
+  function webKipineGec() {
+    if (kip === 'web') return;
+    const t = ses ? ses.currentTime || 0 : 0;
+    kip = 'web'; if (ses) { ses.pause(); ses.removeAttribute('src'); ses.load(); }
+    if (istendi) { hoparlorden(); baglam().resume?.(); webCal(sira, t); } else w.konum = t;
+  }
+
   // iPhone sesi yalnız dokunulduğu anda başlatır: dosyalar önceden hazırlanır, dokununca hemen çalınır
   let hazirlik = null;
   const hazirla = () => hazirlik || (hazirlik = (async () => {
     const liste = (await kayitParcalari(k.id)).filter(p => p.blob && p.blob.size);
     urller = liste.map(p => URL.createObjectURL(p.blob));
-    ses = new Audio(); ses.preload = 'auto';
-    ses.addEventListener('timeupdate', () => { const t = onceki(sira) + ses.currentTime; cubuk.value = Math.round(t); zaman.textContent = `${sureYaz(t)} / ${sureYaz(toplam)}`; });
-    ses.addEventListener('ended', () => { if (sira < parcalar.length - 1) { sira++; ses.src = urller[sira]; ses.play(); } else { sira = 0; ses.src = urller[0]; bosalt(d).appendChild(ikon('oynat')); } });
-    if (urller.length) ses.src = urller[0];
+    // iPhone/Mac Safari'de WebM kayıtlar <audio> ile sorunlu: doğrudan Web Audio ile çal
+    if (liste.length && appleMi() && /webm/i.test(liste[0].tip || liste[0].blob.type)) kip = 'web';
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && localStorage.getItem('kd-oynat-web')) kip = 'web'; // yalnız yerel deneme
+    ses = new Audio(); ses.preload = 'auto'; ses.setAttribute('playsinline', '');
+    ses.addEventListener('timeupdate', () => { if (kip === 'ortam') goster(onceki(sira) + ses.currentTime); });
+    ses.addEventListener('ended', () => { if (kip !== 'ortam') return; if (sira < parcalar.length - 1) { sira++; ses.src = urller[sira]; ses.play(); } else { sira = 0; ses.src = urller[0]; dugme(false); } });
+    ses.addEventListener('error', () => { if (kip === 'ortam' && ses.getAttribute('src')) webKipineGec(); });
+    ses.addEventListener('play', () => isaretle(true));
+    ses.addEventListener('pause', () => isaretle(false));
+    if (urller.length && kip === 'ortam') ses.src = urller[0];
     parcalar = liste; // en son: hazır sayılması için her şey kurulmuş olmalı
-    // sayfa arka planda yenilenmesin diye çalarken işaretle
-    ses.addEventListener('play', () => { el.dataset.caliyor = '1'; });
-    ses.addEventListener('pause', () => { delete el.dataset.caliyor; document.dispatchEvent(new Event('ses-durdu')); });
   })());
   const cal = () => {
     if (!parcalar.length) { tost('Bu kayıtta ses yok (kayıt başlar başlamaz kesilmiş olabilir).', 'kotu'); return; }
+    hoparlorden();
+    if (kip === 'web') {
+      baglam().resume?.(); // dokunuşun içinde: iPhone sesi açar
+      if (w.caliyor) { webDur(); dugme(false); } else webCal(sira, w.konum);
+      return;
+    }
     if (ses.paused) {
-      bosalt(d).appendChild(ikon('duraklat'));
+      dugme(true); istendi = true;
       const p = ses.play();
-      if (p && p.catch) p.catch(er => { bosalt(d).appendChild(ikon('oynat')); tost('Ses çalınamadı' + (er && er.name === 'NotSupportedError' ? ': bu cihaz dosyanın biçimini açamıyor. Menüden “Sesi paylaş / indir” ile dosyayı alabilirsiniz.' : er && er.name === 'NotAllowedError' ? '. Bir kez daha dokunun.' : '.'), 'kotu'); });
-    } else { ses.pause(); bosalt(d).appendChild(ikon('oynat')); }
+      if (p && p.catch) p.catch(er => {
+        if (er && er.name === 'NotAllowedError') { dugme(false); tost('Ses çalınamadı. Bir kez daha dokunun.', 'kotu'); return; }
+        webKipineGec(); // biçim açılamadı: yedek çalarla dene
+      });
+    } else { ses.pause(); dugme(false); istendi = false; }
   };
   d.addEventListener('click', () => {
     if (parcalar) { cal(); return; } // hazır: dokunuşun içinde hemen çal
+    try { baglam().resume?.(); } catch (e) { /* */ }
     hazirla().then(cal);
   });
   cubuk.addEventListener('change', async () => {
     await hazirla();
     let t = +cubuk.value, n = 0;
     while (n < parcalar.length - 1 && t >= (parcalar[n].sure || 0)) { t -= parcalar[n].sure || 0; n++; }
+    if (kip === 'web') { const calsin = w.caliyor; if (calsin) webCal(n, t); else { webDur(); sira = n; w.konum = t; goster(onceki(n) + t); } return; }
     const calsin = !ses.paused;
     if (n !== sira) { sira = n; ses.src = urller[n]; }
     ses.addEventListener('loadedmetadata', () => { ses.currentTime = t; }, { once: true });
@@ -562,7 +627,7 @@ function oynatici(k) {
   const el = h('div', { class: 'oynatici' }, d, cubuk, zaman);
   hazirla().catch(er => console.error(er));
   let tur = 0;
-  const gozle = setInterval(() => { tur++; if (el.isConnected) el.dataset.baglandi = '1'; else if (el.dataset.baglandi || tur > 5) { clearInterval(gozle); if (ses) ses.pause(); urller.forEach(u => URL.revokeObjectURL(u)); } }, 2000);
+  const gozle = setInterval(() => { tur++; if (el.isConnected) el.dataset.baglandi = '1'; else if (el.dataset.baglandi || tur > 5) { clearInterval(gozle); if (ses) ses.pause(); webDur(); w.tamponlar = []; urller.forEach(u => URL.revokeObjectURL(u)); } }, 2000);
   return el;
 }
 function canliPenceresi(e) {

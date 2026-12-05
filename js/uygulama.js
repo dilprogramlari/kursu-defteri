@@ -242,6 +242,7 @@ async function baslat() {
   durumCiz();
   setInterval(hatirlatmaKontrol, 30000); hatirlatmaKontrol();
   // Google Takvim: açılışta, uygulamaya dönünce ve buradaki değişikliklerden sonra eşitle
+  desifre.kurtar(); // yarıda kalan yazıya çevirme varsa sürdür
   if (googleDondu) googleEsitle().then(() => { if (ayriPencere) tost('Google Takvim bağlandı. Bu pencereyi “Bitti” ile kapatıp ana ekrandaki uygulamaya dönebilirsiniz.', 'iyi', { ad: 'Tamam', fn: () => {} }); });
   else if (googleBagli() && anahtarGecerli()) googleEsitle({ sessiz: true });
   document.addEventListener('visibilitychange', () => {

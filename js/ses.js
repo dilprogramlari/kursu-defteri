@@ -190,6 +190,14 @@ export const MODELLER = {
 };
 export async function gpuVar() { try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; } }
 
+// Yazıya çevirme bu cihazda zorlanırsa adım adım hafifler (cihaza özgü, yedeğe girmez):
+// 0: seçili model, ekran kartı varsa onunla · 1: seçili model, işlemciyle · 2: “Hızlı” model, işlemciyle
+const BASAMAK = 'kd-desifre-basamak', SURUYOR = 'kd-desifre-suruyor';
+const basamak = () => Math.min(2, +localStorage.getItem(BASAMAK) || 0);
+function hafiflet(en) { const b = Math.min(2, Math.max(basamak() + 1, en || 0)); localStorage.setItem(BASAMAK, String(b)); return b; }
+// Uygulama normal kapanırsa (çıkış, sayfa değişimi) bunu not et: açılışta “çöktü” sanılmasın
+window.addEventListener('pagehide', () => { const v = localStorage.getItem(SURUYOR); if (v) { try { const o = JSON.parse(v); o.normal = true; localStorage.setItem(SURUYOR, JSON.stringify(o)); } catch (e) { /* */ } } });
+
 export const desifre = {
   isci: null, hazirModel: null, sira: [], calisan: null, durum: { metin: '', oran: 0 },
   dinleyiciler: new Set(),
@@ -197,9 +205,22 @@ export const desifre = {
   sirada(id) { return this.calisan === id || this.sira.includes(id); },
   ekle(kayitId) { if (this.sirada(kayitId)) return; this.sira.push(kayitId); this.bildir(); this._isle(); },
   iptal(kayitId) { this.sira = this.sira.filter(x => x !== kayitId); if (this.calisan === kayitId) this._iptal = true; this.bildir(); },
+  /** Açılışta çağrılır: yazıya çevirme yarıda kaldıysa kaldığı yerden sürdür; cihaz çöktüyse daha hafif ayarla */
+  kurtar() {
+    let o = null; try { o = JSON.parse(localStorage.getItem(SURUYOR) || 'null'); } catch (e) { /* */ }
+    localStorage.removeItem(SURUYOR);
+    if (!o || !D.kayit.has(o.id) || D.kayit.get(o.id).cevrildi) return;
+    if (!o.normal) hafiflet(o.basamak + 1);
+    setTimeout(() => {
+      tost(o.normal ? 'Yarıda kalan yazıya çevirme kaldığı yerden sürüyor.' : 'Yazıya çevirme bu cihazı zorladı ve yarıda kaldı. Daha hafif ayarla kaldığı yerden sürüyor.', o.normal ? '' : 'kotu', { ad: 'Tamam', fn: () => {} });
+      this.ekle(o.id);
+    }, 1500);
+  },
+  async _kilit() { try { this._ekranKilidi = await navigator.wakeLock?.request('screen'); } catch (e) { /* desteklenmiyor */ } },
   async _isciHazirla() {
-    let anahtar = this._gecici || D.ayar.model || 'dengeli';
-    const gpu = await gpuVar();
+    const b = basamak();
+    let anahtar = b >= 2 ? 'hizli' : (D.ayar.model || 'dengeli');
+    const gpu = b >= 1 ? false : await gpuVar();
     if (MODELLER[anahtar].yalnizGpu && !gpu) anahtar = 'dengeli';
     const cihaz = gpu ? 'webgpu' : 'wasm';
     let f16 = false;
@@ -209,9 +230,16 @@ export const desifre = {
     if (this.isci) this.isci.terminate();
     this.isci = new Worker(new URL('./desifre-isci.js', import.meta.url), { type: 'module' });
     this.hazirModel = null;
-    await this._iste({ tip: 'yukle', model: MODELLER[anahtar].kimlik, anahtar, cihaz, f16 }, m => {
-      if (m.tip === 'indirme') { this.durum = { metin: `Yazıya çevirme modeli hazırlanıyor (yalnız ilk sefer)… %${Math.round(m.oran)}`, oran: m.oran / 100 }; this.bildir(); }
-    });
+    this.durum = { metin: 'Yazıya çevirme modeli hazırlanıyor…', oran: 0 }; this.bildir();
+    try {
+      await this._iste({ tip: 'yukle', model: MODELLER[anahtar].kimlik, anahtar, cihaz, f16 }, m => {
+        if (m.tip === 'indirme') { this.durum = { metin: `Yazıya çevirme modeli indiriliyor (yalnız ilk sefer)… %${Math.round(m.oran)}`, oran: m.oran / 100 }; this.bildir(); }
+      });
+    } catch (e) {
+      // ekran kartıyla açılamadıysa işlemciyle dene
+      if (cihaz === 'webgpu') { hafiflet(1); this.hazirModel = null; return this._isciHazirla(); }
+      throw e;
+    }
     this.hazirModel = kimlik;
   },
   _iste(mesaj, ilerleme, aktar) {
@@ -239,6 +267,8 @@ export const desifre = {
     const kayit = D.kayit.get(id);
     if (!kayit) return this._isle();
     this.calisan = id; this._iptal = false; this.bildir();
+    localStorage.setItem(SURUYOR, JSON.stringify({ id, basamak: basamak(), zaman: Date.now() }));
+    await this._kilit();
     try {
       await this._isciHazirla();
       const parcalar = await kayitParcalari(id);
@@ -247,7 +277,7 @@ export const desifre = {
       for (const p of parcalar) {
         if (this._iptal) break;
         if (p.sira < (kayit.cevrilen || 0) && kayit.metinParcalari[p.sira] != null) continue;
-        this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}`, oran: p.sira / toplam }; this.bildir();
+        this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}` + (telefonMu() ? ' · uygulamada kalın, ekranı kilitlemeyin' : ''), oran: p.sira / toplam }; this.bildir();
         if (telefonMu() && (p.sure || 0) > UZUN_SN) throw new Error('Bu ses dosyası telefonda çevrilemeyecek kadar uzun (40 dakikadan fazla). Yedeği bilgisayara taşıyıp orada çevirin ya da kaydı daha kısa parçalar hâlinde ekleyin.');
         const ses = await sesiCoz(p.blob);
         let parcaMetin = '';
@@ -258,7 +288,7 @@ export const desifre = {
           if (this._iptal) break;
           const dilim = ses.slice(bas, Math.min(parcaUzun, bas + DILIM));
           const sonuc = await this._iste({ tip: 'cevir', ses: dilim }, m => {
-            if (m.tip === 'ilerleme') { this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}`, oran: (p.sira + (bas + m.oran * dilim.length) / parcaUzun) / toplam }; this.bildir(); }
+            if (m.tip === 'ilerleme') { this.durum = { metin: `Yazıya çevriliyor: parça ${p.sira + 1}/${toplam}` + (telefonMu() ? ' · uygulamada kalın, ekranı kilitlemeyin' : ''), oran: (p.sira + (bas + m.oran * dilim.length) / parcaUzun) / toplam }; this.bildir(); }
           }, [dilim.buffer]);
           parcaMetin += (parcaMetin ? ' ' : '') + temizle(sonuc.metin);
         }
@@ -279,18 +309,23 @@ export const desifre = {
     } catch (e) {
       console.error(e);
       // telefonda büyük model belleğe sığmadıysa bir kez “Hızlı” modelle yeniden dene
-      if (e.bellek && (D.ayar.model || 'dengeli') !== 'hizli' && !this._kucukDenendi) {
-        this._kucukDenendi = true; this._gecici = 'hizli';
-        tost('Bu cihazın belleği seçili modele yetmedi; “Hızlı” modelle yeniden deneniyor.', 'kotu');
+      if (e.bellek && basamak() < 2) {
+        hafiflet();
+        tost('Bu cihazın belleği yetmedi; daha hafif ayarla yeniden deneniyor.', 'kotu');
+        localStorage.removeItem(SURUYOR);
         this.calisan = null; this.sira.unshift(id); this.bildir(); return this._isle();
       }
       kayit.hata = String(e.message || e); if (D.kayit.has(id)) await kayitKaydet(kayit);
       tost('Yazıya çevrilemedi: ' + kayit.hata, 'kotu');
     }
+    localStorage.removeItem(SURUYOR);
     this.calisan = null; this.durum = { metin: '', oran: 0 }; this.bildir();
+    if (!this.sira.length) { try { await this._ekranKilidi?.release(); } catch (e) { /* */ } this._ekranKilidi = null; }
     this._isle();
   },
 };
+// yazıya çevirme sürerken uygulamaya dönülünce ekranı yine açık tut
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && desifre.calisan) desifre._kilit(); });
 // Whisper sessiz yerlerde eğitim verisindeki altyazı cümlelerini uydurabilir: bunlar atılır
 const UYDURMA = [/[^.!?]*betimlemesi[^.!?]*yaptırılmıştır[.!?]?/gi, /[^.!?]*altyaz[ıi][^.!?]*(hazırla|yapıl|M\.K)[^.!?]*[.!?]?/gi, /\s*[İi]zlediğiniz için teşekkür(ler|ederim| ederim)[.!?]?\s*$/i, /\s*Abone olmayı unutmayın[.!?]?\s*$/i, /\[[^\]]*\]|\([^)]*(müzik|alkış|music|applause)[^)]*\)/gi];
 function temizle(s) { let t = String(s || ''); UYDURMA.forEach(d => { t = t.replace(d, ' '); }); return t.replace(/\s+/g, ' ').trim(); }

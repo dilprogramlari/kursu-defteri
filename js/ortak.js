@@ -214,7 +214,8 @@ export const mobilMi = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgen
 /** Telefonda paylaşım menüsünü açar, bilgisayarda indirir. Kullanıcı vazgeçerse false döner. */
 export async function paylasVeyaIndir(blob, ad, baslik) {
   try {
-    const dosya = new File([blob], ad, { type: blob.type || 'application/octet-stream' });
+    // “audio/webm;codecs=opus” gibi ekler bazı uygulamalarda (WhatsApp) paylaşımı engeller
+    const dosya = new File([blob], ad, { type: (blob.type || 'application/octet-stream').split(';')[0].trim() });
     if (navigator.canShare && navigator.canShare({ files: [dosya] }) && mobilMi()) {
       await navigator.share({ files: [dosya], title: baslik || ad });
       return true;

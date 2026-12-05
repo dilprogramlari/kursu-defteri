@@ -1,5 +1,5 @@
 /* Kürsü Defteri — internetsiz çalışma (yalnız uygulama dosyaları önbelleğe alınır; verileriniz cihazdaki veritabanındadır) */
-var SURUM = 'kursu-defteri-v12';
+var SURUM = 'kursu-defteri-v13';
 var KUTUPHANE = 'kursu-defteri-kutuphane'; // yazıya çevirme kütüphanesi (internetsiz çalışsın diye)
 var DOSYALAR = ['./', 'index.html', 'stil.css', 'manifest.json', 'ikon.svg', 'ikon-180.png', 'ikon-192.png', 'ikon-512.png', 'ikon-maskeli-512.png',
   'js/uygulama.js', 'js/ortak.js', 'js/veri.js', 'js/bilesenler.js', 'js/sayfalar-a.js', 'js/sayfalar-b.js', 'js/rapor.js', 'js/ayarlar.js', 'js/ics.js', 'js/ses.js', 'js/desifre-isci.js', 'js/google.js', 'js/google-ayar.js'];

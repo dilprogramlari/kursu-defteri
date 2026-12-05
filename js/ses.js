@@ -374,3 +374,43 @@ export async function bildirimGonder(baslik, govde) {
     else new Notification(baslik, { body: govde });
   } catch (e) { /* */ }
 }
+
+
+/* ---------- Paylaşım için tek dosya ---------- */
+// WhatsApp ve benzerleri WebM'i, parça parça dosyaları ve "codecs=" ekli türleri kabul etmez.
+// Tek parça M4A/MP3/WAV olduğu gibi verilir; değilse ses cihazda birleştirilip WAV yapılır (16 kHz, tek kanal: konuşma için yeterli).
+const sadeTur = t => String(t || '').split(';')[0].trim().toLowerCase();
+const UZANTI = { 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav' };
+export async function paylasimDosyasi(kayitId, ilerleme) {
+  const parcalar = (await kayitParcalari(kayitId)).filter(p => p.blob && p.blob.size);
+  if (!parcalar.length) throw new Error('Bu kayıtta ses yok.');
+  if (parcalar.length === 1) {
+    const tur = sadeTur(parcalar[0].tip || parcalar[0].blob.type);
+    if (UZANTI[tur]) return { blob: new Blob([parcalar[0].blob], { type: tur === 'audio/x-m4a' || tur === 'audio/m4a' ? 'audio/mp4' : tur }), uzanti: UZANTI[tur] };
+  }
+  const ORAN = 16000;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const diziler = []; let toplam = 0;
+  for (let i = 0; i < parcalar.length; i++) {
+    ilerleme && ilerleme(i / parcalar.length);
+    let ctx; try { ctx = new Ctx({ sampleRate: ORAN }); } catch (e) { ctx = new Ctx(); }
+    const ab = await parcalar[i].blob.arrayBuffer();
+    const b = await new Promise((coz, red) => { const pr = ctx.decodeAudioData(ab, coz, red); if (pr && pr.then) pr.then(coz, red); });
+    try { ctx.close && ctx.close(); } catch (e) { /* */ }
+    let v = b.getChannelData(0);
+    if (b.numberOfChannels > 1) { const a2 = b.getChannelData(1), m = new Float32Array(v.length); for (let j = 0; j < v.length; j++) m[j] = (v[j] + a2[j]) / 2; v = m; }
+    if (b.sampleRate !== ORAN) v = yenidenOrnekle(v, b.sampleRate, ORAN);
+    // hemen 16 bit tamsayıya çevir: bellek yarıya iner
+    const t = new Int16Array(v.length);
+    for (let j = 0; j < v.length; j++) { const x = Math.max(-1, Math.min(1, v[j])); t[j] = x < 0 ? x * 0x8000 : x * 0x7fff; }
+    diziler.push(t); toplam += t.length;
+  }
+  ilerleme && ilerleme(1);
+  const baslik = new DataView(new ArrayBuffer(44));
+  const yaz = (o, s2) => { for (let i = 0; i < s2.length; i++) baslik.setUint8(o + i, s2.charCodeAt(i)); };
+  yaz(0, 'RIFF'); baslik.setUint32(4, 36 + toplam * 2, true); yaz(8, 'WAVE'); yaz(12, 'fmt ');
+  baslik.setUint32(16, 16, true); baslik.setUint16(20, 1, true); baslik.setUint16(22, 1, true);
+  baslik.setUint32(24, ORAN, true); baslik.setUint32(28, ORAN * 2, true); baslik.setUint16(32, 2, true); baslik.setUint16(34, 16, true);
+  yaz(36, 'data'); baslik.setUint32(40, toplam * 2, true);
+  return { blob: new Blob([baslik.buffer, ...diziler], { type: 'audio/wav' }), uzanti: 'wav' };
+}

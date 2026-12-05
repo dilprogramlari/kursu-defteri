@@ -1,9 +1,9 @@
 // Kürsü Defteri — tekrar kullanılan bileşenler ve formlar
 import { h, ikon, ekle, bosalt, pencere, onayla, secenekler, alan, secimDugmeleri, veriListesi, tost, dosyaSec, paylasVeyaIndir, indir,
-  bugun, gunEkle, uzunTarih, kisaTarih, goreliGun, sade, kisalt, boyutYaz, sureYaz, dakika, dkSaat, yeniId, simdiSaat } from './ortak.js';
+  bugun, gunEkle, uzunTarih, kisaTarih, goreliGun, sade, kisalt, boyutYaz, sureYaz, dakika, dkSaat, yeniId, simdiSaat, mobilMi } from './ortak.js';
 import { D, TURLER, etkKaydet, etkTopluKaydet, etkSil, seriUret, isKaydet, isSil, isTamamla, kurumlar, benzersiz, oncekiler, tekrarUyarisi,
   anlatilanlar, etkKayitlari, notBekleniyor, kayitKaydet, kayitSil, kayitSesiniSil, kayitParcalari, etkFotolari, fotoKaydet, fotoSil, gecmisMi, anlatimVar, dersHaftasi, bosAnlatim } from './veri.js';
-import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre, telefonMu, appleMi } from './ses.js';
+import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre, telefonMu, appleMi, paylasimDosyasi } from './ses.js';
 import { hatirlatmaPenceresi } from './ics.js';
 
 export const git = yol => { location.hash = yol; };
@@ -490,23 +490,38 @@ function kayitKarti(e, k) {
 async function kayitMenusu(e, k) {
   const s = await secenekler(k.ad || 'Ses kaydı', [
     { deger: 'ad', ad: 'Adını değiştir', ikon: 'duzenle' },
-    !k.sesSilindi ? { deger: 'indir', ad: 'Sesi paylaş / indir', ikon: 'paylas', aciklama: k.parcaSayisi > 1 ? `${k.parcaSayisi} parça hâlinde` : '' } : null,
+    !k.sesSilindi ? { deger: 'indir', ad: 'Sesi paylaş / indir', ikon: 'paylas', aciklama: 'WhatsApp, e-posta, Dosyalar… Tek dosya olarak' } : null,
     k.metin ? { deger: 'yaziindir', ad: 'Yazıyı paylaş / indir (.txt)', ikon: 'yazi' } : null,
     k.metin && !k.sesSilindi ? { deger: 'yeniden', ad: 'Yeniden yazıya çevir', ikon: 'yineleme' } : null,
     !k.sesSilindi && k.metin ? { deger: 'sesSil', ad: 'Sesi sil, yazı kalsın', aciklama: `${boyutYaz(k.boyut)} yer açılır`, ikon: 'sil', tehlike: true } : null,
     { deger: 'sil', ad: 'Kaydı tamamen sil', ikon: 'sil', tehlike: true }].filter(Boolean));
   if (s === 'ad') { const yeni = prompt('Kaydın adı', k.ad || ''); if (yeni && yeni.trim()) { k.ad = yeni.trim(); await kayitKaydet(k); } }
-  if (s === 'indir') {
-    const p = await kayitParcalari(k.id);
-    const uzanti = t => /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /mpeg|mp3/.test(t) ? 'mp3' : /wav/.test(t) ? 'wav' : 'webm';
-    for (const x of p) await paylasVeyaIndir(x.blob, `${e.baslik} - ${k.ad}${p.length > 1 ? ' - ' + (x.sira + 1) : ''}.${uzanti(x.tip || x.blob.type)}`, k.ad);
-  }
+  if (s === 'indir') sesPaylas(e, k);
   if (s === 'yaziindir') paylasVeyaIndir(new Blob([k.metin], { type: 'text/plain;charset=utf-8' }), `${e.baslik} - ${k.ad}.txt`, k.ad);
   if (s === 'yeniden') {
     if (k.elleDuzeltildi && !await onayla('Bu yazıyı elle düzelttiniz. Yeniden çevirirseniz düzeltmeleriniz silinir. Devam edilsin mi?', { evet: 'Evet, yeniden çevir', tehlikeli: true })) return;
     k.elleDuzeltildi = false; k.cevrilen = 0; k.metinParcalari = []; k.cevrildi = false; k.hata = null; await kayitKaydet(k); desifre.ekle(k.id); }
   if (s === 'sesSil' && await onayla('Ses dosyası silinsin mi? Yazıya dökülmüş metin kalır.', { evet: 'Sesi sil', tehlikeli: true })) { await kayitSesiniSil(k); tost('Ses silindi, yazı duruyor.'); }
   if (s === 'sil' && await onayla('Bu kayıt (ses ve yazı) kalıcı olarak silinsin mi?', { evet: 'Sil', tehlikeli: true })) { desifre.iptal(k.id); await kayitSil(k.id); tost('Silindi.'); }
+}
+// Sesi tek dosya olarak hazırlar; hazır olunca “Paylaş” düğmesi çıkar (iPhone paylaşımı ancak bir dokunuşla açar)
+function sesPaylas(e, k) {
+  const durum = h('p', { class: 'soluk' }, 'Dosya hazırlanıyor…');
+  const cubuk = h('div', { class: 'ilerleme' }, h('i', { style: { width: '0%' } }));
+  const dugmeler = h('div', { class: 'dugmeler' });
+  const p = pencere('Sesi paylaş', h('div', { class: 'form' }, durum, cubuk, dugmeler));
+  const dosyaAdi = uz => `${e.baslik} - ${k.ad || 'Ses kaydı'}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.' + uz;
+  paylasimDosyasi(k.id, o => { cubuk.firstChild.style.width = Math.round(o * 100) + '%'; })
+    .then(({ blob, uzanti }) => {
+      cubuk.remove();
+      const ad = dosyaAdi(uzanti);
+      durum.textContent = `Dosya hazır: ${ad} (${boyutYaz(blob.size)}). WhatsApp’ta “Belge” ya da ses olarak gider.`;
+      dugmeler.appendChild(h('button', { class: 'dugme ana', onclick: async () => {
+        try { if (await paylasVeyaIndir(blob, ad, k.ad || 'Ses kaydı')) p.kapat(); }
+        catch (er) { tost('Paylaşım açılamadı. Bir kez daha dokunun.', 'kotu'); }
+      } }, ikon('paylas'), mobilMi() ? 'Paylaş' : 'İndir'));
+    })
+    .catch(er => { cubuk.remove(); durum.textContent = 'Dosya hazırlanamadı: ' + (er.message || er); });
 }
 function yaziPenceresi(e, k) {
   const t = h('textarea', { rows: 16, class: 'yazi-alani' }, k.metin || '');

@@ -64,6 +64,7 @@ export const VARSAYILAN_AYAR = {
 };
 const dinleyiciler = new Set();
 export function degisince(f) { dinleyiciler.add(f); return () => dinleyiciler.delete(f); }
+export function veriDegisti(neden) { bildir(neden); }
 function bildir(neden) { dinleyiciler.forEach(f => { try { f(neden); } catch (e) { console.error(e); } }); }
 
 export async function yukle() {
@@ -115,8 +116,14 @@ export async function etkTopluKaydet(liste) {
   await db.topluKoy('etkinlikler', liste);
   bildir('etk');
 }
+/** Google Takvim'deki karşılığı da silinsin diye kuyruğa al */
+export async function googleSilKuyrugu(liste) {
+  const ids = liste.filter(e => e && e.googleId).map(e => e.googleId);
+  if (ids.length) await ayarYaz('googleSilinecek', [...new Set([...(D.ayar.googleSilinecek || []), ...ids])]);
+}
 export async function etkSil(id) {
   const ev = D.etk.get(id);
+  await googleSilKuyrugu([ev]);
   if (ev && ev.dersId && D.ders.has(ev.dersId) && ev.bas) { // ders oturumu silindi: takvim yeniden üretilince geri gelmesin
     const d = D.ders.get(ev.dersId);
     d.silinenler = [...new Set([...(d.silinenler || []), ev.tarih + '|' + ev.bas])];
@@ -300,6 +307,7 @@ export async function dersTakvimeIsle(ders, { bugundenItibaren = true } = {}) {
   const korunan = mevcut.filter(e => e.tarih < baslangic || anlatimVar(e) || D.fotoSay.get(e.id) || e.elleDegisti || e.iptal || e.hazirlik || bagliIs.has(e.id) || etkKayitlari(e.id).length);
   const silinecek = mevcut.filter(e => !korunan.includes(e));
   for (const e of silinecek) { D.etk.delete(e.id); }
+  await googleSilKuyrugu(silinecek);
   if (silinecek.length) await db.topluSil('etkinlikler', silinecek.map(e => e.id));
   const anahtar = e => e.tarih + '|' + e.bas;
   const var_ = new Set(korunan.map(anahtar));

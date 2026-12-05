@@ -5,6 +5,7 @@ import { MODELLER, gpuVar, desifre } from './ses.js';
 import { git, kart, bos } from './bilesenler.js';
 import { icsOku, icsUret, hatirlatmaPenceresi } from './ics.js';
 import { temaUygula, IMZA } from './uygulama.js';
+import { googleHazir, googleBagli, anahtarGecerli, googleGiris, googleEsitle, googleBaglantiKes } from './google.js';
 
 /* ================= AYARLAR ================= */
 export function ayarlarSayfasi() {
@@ -35,6 +36,7 @@ export function ayarlarSayfasi() {
   };
   donemCiz();
   let yilBasi = D.ayar.yilBasi || '09-01';
+  govde.appendChild(googleKarti());
   govde.appendChild(kart('Dönemler', h('div', { class: 'form' },
     h('p', { class: 'soluk kucuk' }, 'Dönemlik ve yıllık raporlar ile ders eklerken önerilen tarihler bunlara göre hesaplanır. Üniversitenizin akademik takvimine göre düzenleyin.'),
     alan('Eğitim-öğretim yılı başlangıcı', ayGun(yilBasi, v => { yilBasi = v; })),
@@ -195,6 +197,30 @@ function isTablosu() {
   const TK = { yok: '', gun: 'Her gün', hafta: 'Her hafta', ay: 'Her ay' };
   [...D.is.values()].sort((a, b) => (a.tarih || '9').localeCompare(b.tarih || '9')).forEach(i => r.push([i.baslik, i.tarih, i.saat, i.liste, i.onemli ? 'Evet' : '', TK[i.tekrar] || '', i.not, i.bitti ? 'Tamamlandı' : 'Bekliyor', i.bittiZaman ? new Date(i.bittiZaman).toLocaleString('tr-TR') : '']));
   return csv(r);
+}
+
+function googleKarti() {
+  const yaz = (k, v, mesaj = 'Kaydedildi.') => ayarYaz(k, v).then(() => tost(mesaj, 'iyi'));
+  const ic = h('div', { class: 'form' });
+  if (!googleHazir()) ic.append(h('p', { class: 'soluk' }, 'Google Takvim bağlantısı bu kurulumda henüz açılmadı.'));
+  else if (!googleBagli()) {
+    ic.append(
+      h('p', null, 'Google Takvim’inizdeki etkinlikler buraya gelir; burada eklediğiniz ders ve programlar Google Takvim’e yazılır. Uyarıları Google Takvim verir.'),
+      h('p', { class: 'soluk kucuk' }, 'Yalnız takvim bilgisi (başlık, tarih, saat, yer) eşitlenir. Notlarınız, ses kayıtlarınız ve fotoğraflarınız Google’a gönderilmez. Bağlanırken Google “uygulama doğrulanmadı” uyarısı gösterebilir: “Gelişmiş › Devam et” seçin.'),
+      h('button', { class: 'dugme ana', onclick: () => googleGiris() }, ikon('takvim'), 'Google Takvim’e bağlan'));
+  } else {
+    const son = D.ayar.googleSonEsitleme;
+    const tur = h('select', { onchange: ev => yaz('googleTur', ev.target.value, 'Kaydedildi.') }, Object.entries(TURLER).map(([k, v]) => h('option', { value: k, selected: (D.ayar.googleTur || 'program') === k }, v.ad)));
+    ic.append(
+      h('div', { class: 'bilgi-kutu iyi' }, ikon('tamam'), h('div', null, h('b', null, 'Bağlı' + (D.ayar.googleEposta ? ': ' + D.ayar.googleEposta : '')),
+        h('div', { class: 'kucuk' }, son ? 'Son eşitleme: ' + new Date(son).toLocaleString('tr-TR') : 'Henüz eşitlenmedi.'))),
+      h('label', { class: 'alan onay-alan' }, h('input', { type: 'checkbox', checked: D.ayar.googleYaz !== false, onchange: ev => yaz('googleYaz', ev.target.checked) }), h('span', null, 'Burada eklediğim etkinlikleri Google Takvim’e de yaz')),
+      alan('Google’dan gelen yeni etkinliklerin türü', tur, 'Sonradan her etkinliğin türünü ayrıca değiştirebilirsiniz. “Program” ve “Ders” türündekiler için “Ne anlattınız?” sorulur.'),
+      h('div', { class: 'dugmeler sola' },
+        h('button', { class: 'dugme ana', onclick: async () => { if (!anahtarGecerli()) { googleGiris({ sessiz: true }); return; } const r = await googleEsitle(); if (r.giris) googleGiris({ sessiz: true }); else git('#/ayarlar'); } }, ikon('yineleme'), 'Şimdi eşitle'),
+        h('button', { class: 'dugme ikincil', onclick: async () => { if (await onayla('Google Takvim bağlantısı kesilsin mi? Buradaki ve Google’daki etkinlikler silinmez; yalnız eşitleme durur.', { evet: 'Bağlantıyı kes' })) { await googleBaglantiKes(); tost('Bağlantı kesildi.'); git('#/ayarlar'); } } }, 'Bağlantıyı kes')));
+  }
+  return kart('Google Takvim', ic);
 }
 
 export function yedekSayfasi() {

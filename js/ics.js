@@ -18,7 +18,7 @@ function katla(satir) {
 const tz = (t, s) => t.replace(/-/g, '') + 'T' + (s || '00:00').replace(':', '') + '00';
 function damga() { return new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''); }
 
-function bitisi(e) {
+export function bitisi(e) {
   if (e.bit && dakika(e.bit) > dakika(e.bas)) return { t: e.tarih, s: e.bit };
   const dk = dakika(e.bas) + 60;
   return dk >= 1440 ? { t: gunEkle(e.tarih, 1), s: dkSaat(dk) } : { t: e.tarih, s: dkSaat(dk) };

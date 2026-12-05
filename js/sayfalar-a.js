@@ -3,6 +3,7 @@ import { h, ikon, bosalt, tost, AYLAR, GUNLER_KISA, bugun, gunEkle, ayEkle, uzun
 import { D, TURLER, gunEtkinlikleri, aralikEtkinlikleri, notBekleyenler, aktifIsler, isKaydet, etkKaydet, anlatimVar, gecmisMi, etkKayitlari, dersHaftasi, etkSuresiDk, oncekiler } from './veri.js';
 import { git, kart, bos, etkKarti, isSatiri, turRozeti, saatYazi, etkinlikFormu, etkinlikSilSor, anlatimFormu, isFormu, oncekilerPaneli, sesBolumu, fotoBolumu } from './bilesenler.js';
 import { hatirlatmaPenceresi } from './ics.js';
+import { googleBagli, anahtarGecerli, bekleyenVar, googleGiris, googleEsitle } from './google.js';
 
 /* ================= BUGÜN ================= */
 export function bugunSayfasi() {
@@ -15,7 +16,7 @@ export function bugunSayfasi() {
   govde.appendChild(h('div', { class: 'karsilama' }, h('p', { class: 'karsilama-tarih' }, uzunTarih(b)), h('h1', null, selam + ad)));
 
   if (bosUygulama) govde.appendChild(baslangicKarti());
-  yedekHatirlatici(govde);
+  googleSerit(govde); yedekHatirlatici(govde);
 
   // Bugünkü program
   const bugunkuler = gunEtkinlikleri(b).filter(e => !e.iptal);
@@ -87,6 +88,15 @@ function baslangicKarti() {
     adim(2, 'Programlarınızı takvime yazın', 'Seminer, konferans, söyleşi… Kurum adını yazmayı unutmayın.', h('button', { class: 'dugme kucuk ikincil', onclick: () => etkinlikFormu(null, { tur: 'program' }) }, 'Program ekle')),
     adim(3, 'Sonra ne anlattığınızı kaydedin', 'Kısa not, ses kaydı ya da fotoğraf. Ses kaydı cihazınızda yazıya çevrilir.'),
     adim(4, 'Uygulamayı ana ekrana ekleyin', 'Böylece telefon uygulaması gibi açılır ve verileriniz güvende kalır.', h('a', { class: 'dugme kucuk ikincil', href: '#/yardim' }, 'Nasıl?'))), { sinif: 'hosgeldin-kart' });
+}
+/** Google'a bağlı ama oturum süresi dolmuşsa: tek dokunuşla yenile ve eşitle */
+function googleSerit(govde) {
+  if (!googleBagli() || anahtarGecerli()) return;
+  const son = D.ayar.googleSonEsitleme || 0;
+  if (Date.now() - son < 6 * 3600e3 && !bekleyenVar()) return;
+  govde.appendChild(h('div', { class: 'serit' }, ikon('yineleme'),
+    h('div', null, h('b', null, 'Google Takvim ile eşitle.'), h('span', null, son ? ' Son eşitleme: ' + new Date(son).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : '')),
+    h('button', { class: 'dugme kucuk ana', onclick: () => googleGiris({ sessiz: true }) }, 'Eşitle')));
 }
 function yedekHatirlatici(govde) {
   if (!D.etk.size && !D.is.size) return;
@@ -185,7 +195,7 @@ export function etkinlikSayfasi(p) {
   const govde = h('div', { class: 'sayfa-ic etkinlik-sayfa' });
   const bilgi = (ik, metin, link) => metin ? h('div', { class: 'bilgi-satir' }, ikon(ik), link ? h('a', { href: link }, metin) : h('span', null, metin)) : null;
   govde.appendChild(h('section', { class: 'etk-baslik-kart', style: { '--renk': (TURLER[e.tur] || TURLER.diger).renk } },
-    h('div', { class: 'rozetler' }, turRozeti(e.tur), e.iptal ? h('span', { class: 'rozet soluk-rozet' }, 'İptal edildi') : null, ders && dersHaftasi(ders, e.tarih) ? h('span', { class: 'rozet' }, dersHaftasi(ders, e.tarih) + '. hafta') : null),
+    h('div', { class: 'rozetler' }, turRozeti(e.tur), e.googleId ? h('span', { class: 'rozet soluk-rozet', title: 'Google Takvim ile eşitleniyor' }, 'Google Takvim') : null, e.iptal ? h('span', { class: 'rozet soluk-rozet' }, 'İptal edildi') : null, ders && dersHaftasi(ders, e.tarih) ? h('span', { class: 'rozet' }, dersHaftasi(ders, e.tarih) + '. hafta') : null),
     h('h1', null, e.baslik),
     bilgi('takvim', uzunTarih(e.tarih) + ' · ' + saatYazi(e)),
     bilgi('kurum', e.kurum, e.kurum ? '#/yer/' + encodeURIComponent(e.kurum) : null),

@@ -2,6 +2,7 @@
 import { h, ikon, bosalt, ekle, $, tost, sureYaz, bugun, zamanNesne, dakika, dkSaat } from './ortak.js';
 import { D, yukle, degisince, kaliciIste, notBekleniyor } from './veri.js';
 import { kaydedici, desifre } from './ses.js';
+import { googleDonusu, googleBagli, anahtarGecerli, bekleyenVar, googleEsitle } from './google.js';
 import { hizliEkle, git } from './bilesenler.js';
 import { bugunSayfasi, takvimSayfasi, etkinlikSayfasi, islerSayfasi } from './sayfalar-a.js';
 import { derslerSayfasi, dersFormuSayfasi, dersSayfasi, yerlerSayfasi, yerSayfasi, anlattiklarimSayfasi, araSayfasi, menuSayfasi } from './sayfalar-b.js';
@@ -177,16 +178,25 @@ function guncellemeIzle() {
   }).catch(() => {});
 }
 
+let googleZaman = null;
+function googleSonra() {
+  if (!googleBagli() || !anahtarGecerli()) return;
+  clearTimeout(googleZaman);
+  googleZaman = setTimeout(() => { if (bekleyenVar()) googleEsitle({ sessiz: true }); }, 15000);
+}
+
 /* ---------- Başlat ---------- */
 async function baslat() {
   try { await yukle(); }
   catch (e) { $('#uygulama').textContent = 'Veriler açılamadı. Tarayıcınız özel (gizli) moddaysa normal modda açın. Hata: ' + e.message; return; }
   temaUygula();
+  const googleDondu = await googleDonusu().catch(() => false);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', temaUygula);
   iskelet();
   let bekleyen = null;
   degisince(neden => {
     if (neden === 'ayar') return;
+    if (neden !== 'google') googleSonra();
     clearTimeout(bekleyen);
     bekleyen = setTimeout(tazele, 60);
   });
@@ -211,6 +221,12 @@ async function baslat() {
   ciz();
   durumCiz();
   setInterval(hatirlatmaKontrol, 30000); hatirlatmaKontrol();
+  // Google Takvim: açılışta, uygulamaya dönünce ve buradaki değişikliklerden sonra eşitle
+  if (googleDondu) googleEsitle();
+  else if (googleBagli() && anahtarGecerli()) googleEsitle({ sessiz: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && googleBagli() && anahtarGecerli() && Date.now() - (D.ayar.googleSonEsitleme || 0) > 10 * 60e3) googleEsitle({ sessiz: true });
+  });
   // gün değişince ana sayfayı tazele
   let gun = bugun();
   setInterval(() => { if (bugun() !== gun) { gun = bugun(); ciz({ kaydirmaKoru: true }); } }, 60000);

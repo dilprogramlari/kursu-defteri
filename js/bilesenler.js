@@ -3,7 +3,7 @@ import { h, ikon, ekle, bosalt, pencere, onayla, secenekler, alan, secimDugmeler
   bugun, gunEkle, uzunTarih, kisaTarih, goreliGun, sade, kisalt, boyutYaz, sureYaz, dakika, dkSaat, yeniId, simdiSaat } from './ortak.js';
 import { D, TURLER, etkKaydet, etkTopluKaydet, etkSil, seriUret, isKaydet, isSil, isTamamla, kurumlar, benzersiz, oncekiler, tekrarUyarisi,
   anlatilanlar, etkKayitlari, notBekleniyor, kayitKaydet, kayitSil, kayitSesiniSil, kayitParcalari, etkFotolari, fotoKaydet, fotoSil, gecmisMi, anlatimVar, dersHaftasi, bosAnlatim } from './veri.js';
-import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre } from './ses.js';
+import { kaydedici, kayitDestekli, sesDosyasiEkle, canliDestekli, canliBaslat, desifre, telefonMu } from './ses.js';
 import { hatirlatmaPenceresi } from './ics.js';
 
 export const git = yol => { location.hash = yol; };
@@ -409,7 +409,7 @@ export function sesBolumu(e) {
 }
 async function kayitBaslat(e) {
   if (!D.ayar.kayitIpucuGoruldu) {
-    const tamam = await onayla('Kayıt başlasın mı?', { evet: 'Kayda başla', aciklama: 'Kayıt sırasında ekran açık kalır; uygulamadan çıkmayın ve telefonu kilitlemeyin. Kayıt her 3 dakikada bir parça parça saklanır, bir kesinti olursa önceki kısımlar kaybolmaz. Uzun programlarda telefonu şarja takmanız iyi olur.' });
+    const tamam = await onayla('Kayıt başlasın mı?', { evet: 'Kayda başla', aciklama: 'Kayıt sırasında ekran açık kalır; uygulamadan çıkmayın ve telefonu kilitlemeyin. Kayıt her 10 saniyede bir cihaza yazılır; bir kesinti olursa o ana kadarki ses kaybolmaz. Uzun programlarda telefonu şarja takmanız iyi olur.' });
     if (!tamam) return;
     D.ayar.kayitIpucuGoruldu = true; import('./veri.js').then(m => m.ayarYaz('kayitIpucuGoruldu', true));
   }
@@ -429,9 +429,11 @@ function kayitPaneli() {
     h('div', { class: 'kayit-gosterge' }, h('span', { class: 'kirmizi-nokta buyuk nabiz' }), h('div', null, durumYazi, zaman)),
     h('div', { class: 'dugmeler' }, duraklatD,
       h('button', { class: 'dugme tehlike', onclick: async () => { const k = await kaydedici.bitir(); if (k) { tost('Kayıt saklandı.', 'iyi'); if (k.sure > 2) desifreSor(k); } } }, ikon('dur'), 'Bitir ve sakla')),
-    h('small', { class: 'soluk' }, 'Ekranı açık tutun. Her 3 dakikada bir otomatik saklanır.'));
+    h('small', { class: 'soluk' }, telefonMu() ? 'Telefonu kilitlemeyin, uygulamadan çıkmayın: iPhone kilitlenince mikrofonu kapatır. Ses her 10 saniyede bir saklanır.' : 'Ekranı açık tutun. Ses her 10 saniyede bir saklanır.'));
   const guncelle = () => {
-    if (!panel.isConnected) { kaydedici.dinleyiciler.delete(guncelle); return; }
+    // panel sayfaya eklenmeden önce de çağrılır: yalnız bir kez eklenip sonra kaldırıldıysa dinlemeyi bırak
+    if (!panel.isConnected) { if (panel.dataset.baglandi) kaydedici.dinleyiciler.delete(guncelle); return; }
+    panel.dataset.baglandi = '1';
     const et = kaydedici.etkin; if (!et) return;
     zaman.textContent = sureYaz(kaydedici.gecenSure());
     durumYazi.textContent = et.durakladi ? 'Duraklatıldı' : 'Kaydediliyor';
@@ -479,7 +481,7 @@ function kayitKarti(e, k) {
         k.hata ? h('small', { class: 'kotu-yazi' }, 'Son deneme: ' + kisalt(k.hata, 80)) : null));
     }
   };
-  const dinle = () => { if (!kartEl.isConnected) { desifre.dinleyiciler.delete(dinle); return; } ciz(); };
+  const dinle = () => { if (!kartEl.isConnected) { if (kartEl.dataset.baglandi) desifre.dinleyiciler.delete(dinle); return; } kartEl.dataset.baglandi = '1'; ciz(); };
   desifre.dinleyiciler.add(dinle);
   ciz();
   kartEl.appendChild(ds);
@@ -521,22 +523,31 @@ function oynatici(k) {
   const zaman = h('small', { class: 'oynat-zaman' }, `0:00 / ${sureYaz(toplam)}`);
   const d = h('button', { class: 'ikon-dugme oynat-dugme', 'aria-label': 'Oynat' }, ikon('oynat'));
   const onceki = n => parcalar.slice(0, n).reduce((t, p) => t + (p.sure || 0), 0);
-  const hazirla = async () => {
-    if (parcalar) return;
-    parcalar = await kayitParcalari(k.id);
-    urller = parcalar.map(p => URL.createObjectURL(p.blob));
+  // iPhone sesi yalnız dokunulduğu anda başlatır: dosyalar önceden hazırlanır, dokununca hemen çalınır
+  let hazirlik = null;
+  const hazirla = () => hazirlik || (hazirlik = (async () => {
+    const liste = (await kayitParcalari(k.id)).filter(p => p.blob && p.blob.size);
+    urller = liste.map(p => URL.createObjectURL(p.blob));
     ses = new Audio(); ses.preload = 'auto';
     ses.addEventListener('timeupdate', () => { const t = onceki(sira) + ses.currentTime; cubuk.value = Math.round(t); zaman.textContent = `${sureYaz(t)} / ${sureYaz(toplam)}`; });
     ses.addEventListener('ended', () => { if (sira < parcalar.length - 1) { sira++; ses.src = urller[sira]; ses.play(); } else { sira = 0; ses.src = urller[0]; bosalt(d).appendChild(ikon('oynat')); } });
-    ses.src = urller[0];
+    if (urller.length) ses.src = urller[0];
+    parcalar = liste; // en son: hazır sayılması için her şey kurulmuş olmalı
     // sayfa arka planda yenilenmesin diye çalarken işaretle
     ses.addEventListener('play', () => { el.dataset.caliyor = '1'; });
     ses.addEventListener('pause', () => { delete el.dataset.caliyor; document.dispatchEvent(new Event('ses-durdu')); });
+  })());
+  const cal = () => {
+    if (!parcalar.length) { tost('Bu kayıtta ses yok (kayıt başlar başlamaz kesilmiş olabilir).', 'kotu'); return; }
+    if (ses.paused) {
+      bosalt(d).appendChild(ikon('duraklat'));
+      const p = ses.play();
+      if (p && p.catch) p.catch(er => { bosalt(d).appendChild(ikon('oynat')); tost('Ses çalınamadı' + (er && er.name === 'NotSupportedError' ? ': bu cihaz dosyanın biçimini açamıyor. Menüden “Sesi paylaş / indir” ile dosyayı alabilirsiniz.' : er && er.name === 'NotAllowedError' ? '. Bir kez daha dokunun.' : '.'), 'kotu'); });
+    } else { ses.pause(); bosalt(d).appendChild(ikon('oynat')); }
   };
-  d.addEventListener('click', async () => {
-    await hazirla();
-    if (ses.paused) { await ses.play().catch(() => tost('Ses çalınamadı.', 'kotu')); bosalt(d).appendChild(ikon('duraklat')); }
-    else { ses.pause(); bosalt(d).appendChild(ikon('oynat')); }
+  d.addEventListener('click', () => {
+    if (parcalar) { cal(); return; } // hazır: dokunuşun içinde hemen çal
+    hazirla().then(cal);
   });
   cubuk.addEventListener('change', async () => {
     await hazirla();
@@ -549,7 +560,9 @@ function oynatici(k) {
     if (calsin) ses.play();
   });
   const el = h('div', { class: 'oynatici' }, d, cubuk, zaman);
-  const gozle = setInterval(() => { if (!el.isConnected) { clearInterval(gozle); if (ses) ses.pause(); urller.forEach(u => URL.revokeObjectURL(u)); } }, 2000);
+  hazirla().catch(er => console.error(er));
+  let tur = 0;
+  const gozle = setInterval(() => { tur++; if (el.isConnected) el.dataset.baglandi = '1'; else if (el.dataset.baglandi || tur > 5) { clearInterval(gozle); if (ses) ses.pause(); urller.forEach(u => URL.revokeObjectURL(u)); } }, 2000);
   return el;
 }
 function canliPenceresi(e) {

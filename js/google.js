@@ -5,6 +5,7 @@ import { GOOGLE_ISTEMCI_KIMLIGI } from './google-ayar.js';
 import { D, db, ayarYaz, veriDegisti, anlatimVar, etkKayitlari, bosAnlatim } from './veri.js';
 import { yeniId, bugun, gunEkle, tarihStr, tost, sade } from './ortak.js';
 import { aciklama, bitisi } from './ics.js';
+import { kaydedici } from './ses.js';
 
 const ANAHTAR = 'kursu-defteri-google';
 const KAPSAM = 'https://www.googleapis.com/auth/calendar.events email';
@@ -35,6 +36,8 @@ function durumAl() {
 /** Google'ın izin sayfasına gider. sessiz: daha önce izin verildiyse soru sormadan yeni anahtar alır */
 export function googleGiris({ sessiz = false } = {}) {
   if (!googleHazir()) { tost('Google bağlantısı henüz kurulmadı.', 'kotu'); return; }
+  // Google sayfasına gitmek uygulamadan çıkmak demektir: ses kaydı sürerken yapılmaz
+  if (kaydedici.etkin) { tost('Ses kaydı sürüyor. Google ile eşitlemeyi kayıt bitince yapın.', 'kotu'); return; }
   const durum = yeniId();
   durumYaz({ durum, geri: location.hash || '#/bugun', sessiz, anaEkran: anaEkrandaMi() });
   const u = new URL(GIRIS);

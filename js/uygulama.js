@@ -232,7 +232,7 @@ async function baslat() {
   let sonAnahtar = localStorage.getItem('kursu-defteri-google');
   const anahtarDegistiMi = () => {
     const a = localStorage.getItem('kursu-defteri-google');
-    if (a && a !== sonAnahtar && !mesgul()) { sonAnahtar = a; location.reload(); }
+    if (a && a !== sonAnahtar && !mesgul() && !kaydedici.etkin) { sonAnahtar = a; location.reload(); }
   };
   window.addEventListener('storage', e => { if (e.key === 'kursu-defteri-google') anahtarDegistiMi(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') anahtarDegistiMi(); });

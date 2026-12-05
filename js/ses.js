@@ -198,6 +198,8 @@ function hafiflet(en) { const b = Math.min(2, Math.max(basamak() + 1, en || 0));
 // Uygulama normal kapanırsa (çıkış, sayfa değişimi) bunu not et: açılışta “çöktü” sanılmasın
 window.addEventListener('pagehide', () => { const v = localStorage.getItem(SURUYOR); if (v) { try { const o = JSON.parse(v); o.normal = true; localStorage.setItem(SURUYOR, JSON.stringify(o)); } catch (e) { /* */ } } });
 
+export const desifreBasamagi = () => basamak();
+export function desifreBasamagiSifirla() { localStorage.removeItem(BASAMAK); }
 export const desifre = {
   isci: null, hazirModel: null, sira: [], calisan: null, durum: { metin: '', oran: 0 },
   dinleyiciler: new Set(),
@@ -210,6 +212,14 @@ export const desifre = {
     let o = null; try { o = JSON.parse(localStorage.getItem(SURUYOR) || 'null'); } catch (e) { /* */ }
     localStorage.removeItem(SURUYOR);
     if (!o || !D.kayit.has(o.id) || D.kayit.get(o.id).cevrildi) return;
+    // en hafif ayarda da çöktüyse yeniden deneme: sonsuz döngüye girmesin, kullanıcıya yolu göster
+    if (!o.normal && o.basamak >= 2) {
+      const k = D.kayit.get(o.id);
+      k.hata = 'Bu telefonun belleği bu kaydı yazıya çevirmeye yetmedi (en hafif ayarda da). Kaydı bilgisayarda çevirebilirsiniz: menüden “Sesi paylaş / indir” ile dosyayı bilgisayara gönderin.';
+      kayitKaydet(k);
+      setTimeout(() => tost(k.hata, 'kotu', { ad: 'Tamam', fn: () => {} }), 1500);
+      return;
+    }
     if (!o.normal) hafiflet(o.basamak + 1);
     setTimeout(() => {
       tost(o.normal ? 'Yarıda kalan yazıya çevirme kaldığı yerden sürüyor.' : 'Yazıya çevirme bu cihazı zorladı ve yarıda kaldı. Daha hafif ayarla kaldığı yerden sürüyor.', o.normal ? '' : 'kotu', { ad: 'Tamam', fn: () => {} });

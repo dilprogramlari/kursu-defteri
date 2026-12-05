@@ -1,7 +1,7 @@
 // Kürsü Defteri — Ayarlar, Yedekleme, Takvim aktarımı, Yardım
 import { h, ikon, bosalt, tost, alan, onayla, secenekler, secimDugmeleri, AYLAR, bugun, uzunTarih, kisaTarih, boyutYaz, paylasVeyaIndir, indir, dosyaSec, sade, mobilMi } from './ortak.js';
 import { D, db, DEPOLAR, ayarYaz, depolama, kaliciIste, yukle, etkTopluKaydet, kayitSesiniSil, gecmisMi, VARSAYILAN_AYAR, TURLER, etkSirala } from './veri.js';
-import { MODELLER, gpuVar, desifre } from './ses.js';
+import { MODELLER, gpuVar, desifre, desifreBasamagi, desifreBasamagiSifirla } from './ses.js';
 import { git, kart, bos } from './bilesenler.js';
 import { icsOku, icsUret, hatirlatmaPenceresi } from './ics.js';
 import { temaUygula, IMZA } from './uygulama.js';
@@ -69,6 +69,11 @@ export function ayarlarSayfasi() {
         h('input', { type: 'radio', name: 'model', value: k, checked: (D.ayar.model || 'dengeli') === k, disabled: kapali, onchange: () => yaz('model', k, 'Yazıya çevirme modeli seçildi.') }),
         h('span', null, h('b', null, m.ad), h('small', null, m.aciklama + (kapali ? ' (Bu cihazda kullanılamaz.)' : '')))));
     });
+    const bs = desifreBasamagi();
+    if (bs) modelKutu.appendChild(h('div', { class: 'bilgi-kutu' }, h('div', null,
+      h('b', null, 'Bu cihazda hafif ayar kullanılıyor. '),
+      bs >= 2 ? 'Telefonun belleği zorlandığı için “Hızlı” model, işlemciyle çalışıyor (yazı biraz daha hatalı olabilir).' : 'Telefonun belleği zorlandığı için ekran kartı yerine işlemci kullanılıyor (daha yavaş ama sağlam).',
+      ' ', h('button', { class: 'baglanti-dugme', onclick: () => { desifreBasamagiSifirla(); tost('Yazıya çevirme ayarı ilk hâline döndü.'); modelCiz(); } }, 'İlk hâline döndür'))));
     modelKutu.appendChild(h('small', { class: 'soluk' }, gpu ? 'Bu cihazda ekran kartı hızlandırması var; çevirme daha hızlı olur.' : 'Bu cihazda ekran kartı hızlandırması yok; çevirme işlemciyle yapılır, uzun kayıtlarda yavaş olabilir.'));
   };
   modelCiz();

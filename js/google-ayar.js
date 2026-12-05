@@ -1,3 +1,1 @@
-// Google Takvim bağlantısı ayarı.
-// İstemci kimliği gizli değildir (tarayıcıda zaten görünür); Google Cloud'da yalnız bu sitenin adresine izin verilir.
-export const GOOGLE_ISTEMCI_KIMLIGI = '';
+export const GOOGLE_ISTEMCI_KIMLIGI = '19806714181-e68ktmj6a51b76om56l9iqc8aoikgscm.apps.googleusercontent.com';

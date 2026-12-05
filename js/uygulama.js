@@ -161,21 +161,41 @@ function bildir(metin, tag, adres) {
 
 /* ---------- Güncelleme ---------- */
 function guncellemeIzle() {
+  // Yeni sürüm kendiliğinden kurulur: uygulama boştayken (kayıt, yazıya çevirme, açık form, yazılan metin,
+  // çalan ses yokken) sayfa yeni sürümle yenilenir. Meşgulse boşalana kadar beklenir.
   let yenilendi = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (yenilendi) return; yenilendi = true; location.reload(); });
-  const haberVer = w => {
-    const goster = () => tost('Uygulamanın yeni sürümü hazır.', '', { ad: 'Yenile', fn: () => { if (kaydedici.etkin) { tost('Önce ses kaydını bitirin.', 'kotu'); return; } w.postMessage('guncelle'); } });
-    goster();
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (yenilendi) return; yenilendi = true;
+    sessionStorage.setItem('kd-guncellendi', '1'); location.reload();
+  });
+  const mesgulMu = () => {
+    if (kaydedici.etkin || desifre.calisan || desifre.sira.length) return true;
+    if (document.querySelector('.pencere')) return true; // açık form ya da seçim penceresi
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && (a.value || '').trim() && a.type !== 'search') return true;
+    return !!document.querySelector('.oynatici[data-caliyor]');
   };
+  let bekleyen = null, zaman = null;
+  const dene = () => {
+    clearTimeout(zaman);
+    if (!bekleyen) return;
+    if (mesgulMu()) { zaman = setTimeout(dene, 5000); return; }
+    bekleyen.postMessage('guncelle'); bekleyen = null;
+  };
+  const yeniSurum = w => { bekleyen = w; dene(); };
   navigator.serviceWorker.register('sw.js').then(reg => {
-    if (reg.waiting && navigator.serviceWorker.controller) haberVer(reg.waiting);
+    if (reg.waiting && navigator.serviceWorker.controller) yeniSurum(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing; if (!w) return;
-      w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) haberVer(w); });
+      w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) yeniSurum(w); });
     });
-    // uygulama açık kalırsa arada bir yeni sürüm var mı bak
-    setInterval(() => reg.update().catch(() => {}), 6 * 3600 * 1000);
+    // iPhone uygulamayı arka plandan geri getirince sayfa yeniden açılmaz: dönüşte yeni sürüm var mı bak
+    let sonBakis = Date.now();
+    const bak = () => { if (Date.now() - sonBakis < 60000) return; sonBakis = Date.now(); reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { bak(); dene(); } });
+    setInterval(() => { sonBakis = 0; bak(); }, 3 * 3600 * 1000);
   }).catch(() => {});
+  if (sessionStorage.getItem('kd-guncellendi')) { sessionStorage.removeItem('kd-guncellendi'); setTimeout(() => tost('Uygulama güncellendi.', 'iyi'), 600); }
 }
 
 let googleZaman = null;

@@ -1,8 +1,8 @@
 /* Kürsü Defteri — internetsiz çalışma (yalnız uygulama dosyaları önbelleğe alınır; verileriniz cihazdaki veritabanındadır) */
-var SURUM = 'kursu-defteri-v13';
+var SURUM = 'kursu-defteri-v14';
 var KUTUPHANE = 'kursu-defteri-kutuphane'; // yazıya çevirme kütüphanesi (internetsiz çalışsın diye)
 var DOSYALAR = ['./', 'index.html', 'stil.css', 'manifest.json', 'ikon.svg', 'ikon-180.png', 'ikon-192.png', 'ikon-512.png', 'ikon-maskeli-512.png',
-  'js/uygulama.js', 'js/ortak.js', 'js/veri.js', 'js/bilesenler.js', 'js/sayfalar-a.js', 'js/sayfalar-b.js', 'js/rapor.js', 'js/ayarlar.js', 'js/ics.js', 'js/ses.js', 'js/desifre-isci.js', 'js/google.js', 'js/google-ayar.js'];
+  'js/uygulama.js', 'js/ortak.js', 'js/veri.js', 'js/bilesenler.js', 'js/sayfalar-a.js', 'js/sayfalar-b.js', 'js/rapor.js', 'js/ayarlar.js', 'js/ics.js', 'js/ses.js', 'js/m4a.js', 'js/desifre-isci.js', 'js/google.js', 'js/google-ayar.js'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(SURUM).then(function (c) { return c.addAll(DOSYALAR.map(function (d) { return new Request(d, { cache: 'reload' }); })); })); });
 // yeni sürüm, kullanıcı "Yenile" deyince devreye girer (eski ve yeni dosyalar karışmasın)
 self.addEventListener('message', function (e) { if (e.data === 'guncelle') self.skipWaiting(); });

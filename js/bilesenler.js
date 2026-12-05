@@ -398,18 +398,42 @@ export function sesBolumu(e) {
         const s = await secenekler('Dosya ekle', [
           { deger: 'ses', ad: 'Ses dosyası', aciklama: 'Telefonun ses kaydı uygulamasıyla aldığınız kayıt (m4a, mp3, wav…)', ikon: 'dalga' },
           { deger: 'yazi', ad: 'Yazı dosyası (.txt, .srt)', aciklama: 'Başka bir yerde yazıya çevrilmiş metin', ikon: 'yazi' }]);
-        if (s === 'ses') { const [f] = await dosyaSec('audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.ogg,.webm,.opus'); if (f) { await sesDosyasiEkle(e.id, f); tost('Ses dosyası eklendi.', 'iyi'); } }
+        if (s === 'ses') await sesDosyasiSec(e);
         if (s === 'yazi') { const [f] = await dosyaSec('.txt,.srt,.vtt,text/plain'); if (f) { let t = await f.text(); if (/\.(srt|vtt)$/i.test(f.name)) t = t.replace(/^WEBVTT.*$/m, '').replace(/^\d+\s*$/gm, '').replace(/^[\d:.,]+ --> [\d:.,]+.*$/gm, '').replace(/\n{2,}/g, '\n').trim(); await kayitKaydet({ etkinlikId: e.id, ad: f.name.replace(/\.[^.]+$/, ''), durum: 'hazir', sure: 0, boyut: 0, parcaSayisi: 0, metin: t, cevrildi: true, sesSilindi: true, disaridan: true }); tost('Yazı eklendi.', 'iyi'); } }
       } }, ikon('yukle'), 'Dosya ekle')));
+    if (telefonMu()) govde.appendChild(h('p', { class: 'kucuk' }, h('button', { class: 'baglanti-dugme', onclick: () => kilitliKayitYolu(e) }, 'Ekran kilitliyken kayıt almak için…')));
     if (!kayitDestekli() && !canliDestekli()) govde.appendChild(h('p', { class: 'soluk kucuk' }, 'Bu tarayıcı kayıt almayı desteklemiyor; telefonunuzun ses kaydı uygulamasıyla kaydedip “Dosya ekle” ile yükleyebilirsiniz.'));
   }
   kayitlar.filter(k => k.durum !== 'kaydediliyor').forEach(k => govde.appendChild(kayitKarti(e, k)));
   if (!kayitlar.length && !aktif) govde.appendChild(h('p', { class: 'soluk kucuk' }, 'Programı kaydedebilir, sonra cihazınızda yazıya çevirebilirsiniz. Ses hiçbir sunucuya gönderilmez.'));
   return kart('Ses kaydı ve yazıya dökme', govde, { sinif: 'ses-kart' });
 }
+async function sesDosyasiSec(e) {
+  const [f] = await dosyaSec('audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.ogg,.webm,.opus');
+  if (!f) return;
+  tost('Ses dosyası ekleniyor…');
+  try {
+    const k = await sesDosyasiEkle(e.id, f);
+    tost(k.parcaSayisi > 1 ? `Ses dosyası eklendi (${sureYaz(k.sure)}). Yazıya çevirmek için kaydın menüsünü kullanın.` : 'Ses dosyası eklendi.', 'iyi');
+  } catch (er) { tost('Ses dosyası eklenemedi: ' + (er.message || er), 'kotu'); }
+}
+/** Web uygulamaları ekran kilitliyken mikrofonu kullanamaz (iPhone kuralı). Yol: telefonun Sesli Notlar uygulaması. */
+async function kilitliKayitYolu(e) {
+  const adim = (...k) => h('li', null, ...k);
+  const tamam = await onayla('Ekran kilitliyken kayıt', { evet: 'Kaydı şimdi ekle', hayir: 'Kapat', aciklama: h('span', null,
+    'iPhone, ekran kilitlenince internetten açılan uygulamaların mikrofonunu kapatır. Bu yüzden uzun ve ekranı kilitli kayıtlar için telefonun kendi ',
+    h('b', null, 'Sesli Notlar'), ' uygulamasını kullanın; sonra kaydı buraya ekleyin:',
+    h('ol', { class: 'kilit-adimlar' },
+      adim('Sesli Notlar’da kırmızı düğmeyle kaydı başlatın. Ekranı kilitleyebilirsiniz; kayıt sürer.'),
+      adim('Bitince kaydın üzerindeki ', h('b', null, '•••'), ' düğmesine dokunun, ', h('b', null, 'Paylaş'), ' › ', h('b', null, 'Dosyalar’a Kaydet'), ' deyin.'),
+      adim('Burada ', h('b', null, 'Kaydı şimdi ekle'), ' düğmesine dokunup dosyayı seçin.'),
+      adim('Kayıt 3 dakikalık parçalara bölünür; ne kadar uzun olursa olsun dinlenir ve yazıya çevrilir.')),
+    h('span', { class: 'soluk' }, 'Not: Yazıya çevirme sırasında uygulama açık ve ekran açık kalmalıdır (uygulama ekranı kendisi açık tutar). Telefonu şarja takıp bırakabilirsiniz.')) });
+  if (tamam) await sesDosyasiSec(e);
+}
 async function kayitBaslat(e) {
   if (!D.ayar.kayitIpucuGoruldu) {
-    const tamam = await onayla('Kayıt başlasın mı?', { evet: 'Kayda başla', aciklama: 'Kayıt sırasında ekran açık kalır; uygulamadan çıkmayın ve telefonu kilitlemeyin. Kayıt her 10 saniyede bir cihaza yazılır; bir kesinti olursa o ana kadarki ses kaybolmaz. Uzun programlarda telefonu şarja takmanız iyi olur.' });
+    const tamam = await onayla('Kayıt başlasın mı?', { evet: 'Kayda başla', aciklama: 'Kayıt sırasında ekran açık kalır; uygulamadan çıkmayın ve telefonu kilitlemeyin. Kayıt her 10 saniyede bir cihaza yazılır; bir kesinti olursa o ana kadarki ses kaybolmaz. Uzun programlarda telefonu şarja takmanız iyi olur.' + (telefonMu() ? ' Ekranı kilitlemeniz gerekecekse telefonun Sesli Notlar uygulamasıyla kaydedip kaydı sonra buraya ekleyin (“Ekran kilitliyken kayıt almak için…” bağlantısında adımlar var).' : '') });
     if (!tamam) return;
     D.ayar.kayitIpucuGoruldu = true; import('./veri.js').then(m => m.ayarYaz('kayitIpucuGoruldu', true));
   }

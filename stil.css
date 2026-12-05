@@ -550,3 +550,4 @@ input[type=date], input[type=time] { -webkit-appearance: none; appearance: none;
 .alan-baslik { margin: 10px 0 4px; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--soluk, #777); }
 .alan-baslik:first-child { margin-top: 0; }
 .ders-kart { border-left: 3px solid var(--ders); }
+.kilit-adimlar { margin: .6em 0; padding-left: 1.3em; } .kilit-adimlar li { margin: .35em 0; }

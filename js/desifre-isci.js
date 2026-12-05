@@ -25,7 +25,14 @@ self.onmessage = async ev => {
       });
       self.postMessage({ no: m.no, tip: 'tamam' });
     } else if (m.tip === 'cevir') {
-      const sonuc = await pipe(m.ses, { language: 'turkish', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5, return_timestamps: true }); // zaman damgası açık olmazsa uzun seste son kısım atlanıyor
+      const ayar = { language: 'turkish', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5, return_timestamps: true, no_repeat_ngram_size: 4, ...(m.secenek || {}) }; // aynı öbeği döngüye girip tekrarlamasın // zaman damgası açık olmazsa uzun seste son kısım atlanıyor
+      let sonuc;
+      try { sonuc = await pipe(m.ses, ayar); }
+      catch (e) {
+        // bazı sessiz/bozuk kesitlerde kütüphane zaman damgasıyla hata verir: zaman damgasız bir kez daha dene
+        try { sonuc = await pipe(m.ses, { ...ayar, return_timestamps: false }); }
+        catch (e2) { self.postMessage({ no: m.no, tip: 'tamam', metin: '', atlandi: String(e && e.message || e) }); return; }
+      }
       self.postMessage({ no: m.no, tip: 'tamam', metin: Array.isArray(sonuc) ? sonuc.map(x => x.text).join(' ') : sonuc.text });
     }
   } catch (e) {

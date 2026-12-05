@@ -1,6 +1,6 @@
 // Kürsü Defteri — Dersler, Yerler, Anlattıklarım, Ara, Menü
 import { h, ikon, bosalt, tost, alan, onayla, secenekler, veriListesi, GUNLER, GUNLER_KISA, bugun, gunEkle, uzunTarih, kisaTarih, sade, kisalt, saatMetni, dakika, yeniId } from './ortak.js';
-import { D, dersKaydet, dersSil, dersOturumlari, dersTakvimeIsle, donemSecenekleri, donemBul, dersHaftasi, anlatimVar, etkSuresiDk, gecmisMi, kurumlar, benzersiz, anlatilanlar, ara, etkKayitlari } from './veri.js';
+import { D, ALANLAR, dersKaydet, dersSil, dersOturumlari, dersTakvimeIsle, donemSecenekleri, donemBul, dersHaftasi, anlatimVar, etkSuresiDk, gecmisMi, kurumlar, benzersiz, anlatilanlar, ara, etkKayitlari } from './veri.js';
 import { git, kart, bos, etkKarti, isSatiri, turRozeti, saatYazi } from './bilesenler.js';
 import { hatirlatmaPenceresi } from './ics.js';
 
@@ -242,11 +242,13 @@ export function yerSayfasi(p) {
 /* ================= ANLATTIKLARIM ================= */
 export function anlattiklarimSayfasi(p, q) {
   const sekme = q.get('s') || 'konular';
+  const bolum = ALANLAR[q.get('a')] ? q.get('a') : 'tumu';
   const govde = h('div', { class: 'sayfa-ic' });
   govde.appendChild(h('p', { class: 'soluk giris-metni' }, 'Bugüne kadar anlattığınız konular, kullandığınız örnek ve hikâyeler; nerede, ne zaman. Aynı yere aynı şeyle gitmemek için.'));
-  govde.appendChild(h('div', { class: 'filtre-satir' }, [['konular', 'Konular'], ['ornekler', 'Örnekler ve hikâyeler'], ['etiketler', 'Etiketler']].map(([k, ad]) => h('a', { class: 'filtre' + (sekme === k ? ' secili' : ''), href: '#/anlattiklarim?s=' + k }, ad))));
-  const l = anlatilanlar(sekme);
-  if (!l.length) { govde.appendChild(bos('Henüz kayıt yok. Etkinliklerin “Ne anlattım?” bölümüne yazdıklarınız burada toplanır.', 'not')); return { baslik: 'Anlattıklarım', geri: true, govde }; }
+  govde.appendChild(h('div', { class: 'filtre-satir' }, [['konular', 'Konular'], ['ornekler', 'Örnekler ve hikâyeler'], ['etiketler', 'Etiketler']].map(([k, ad]) => h('a', { class: 'filtre' + (sekme === k ? ' secili' : ''), href: `#/anlattiklarim?s=${k}&a=${bolum}` }, ad))));
+  govde.appendChild(h('div', { class: 'filtre-satir alan-secici' }, Object.entries(ALANLAR).map(([k, ad]) => h('a', { class: 'filtre kucuk-filtre' + (bolum === k ? ' secili' : ''), href: `#/anlattiklarim?s=${sekme}&a=${k}` }, ad))));
+  const l = anlatilanlar(sekme, bolum);
+  if (!l.length) { govde.appendChild(bos(bolum === 'tumu' ? 'Henüz kayıt yok. Etkinliklerin “Ne anlattım?” bölümüne yazdıklarınız burada toplanır.' : (bolum === 'ders' ? 'Derslerinizde' : 'Programlarınızda ve toplantılarınızda') + ' henüz kayıt yok.', 'not')); return { baslik: 'Anlattıklarım', geri: true, govde }; }
   const girdi = h('input', { type: 'search', placeholder: 'Ara…', class: 'arama-girdi', 'aria-label': 'Ara' });
   const liste = h('div', { class: 'banka-liste' });
   const ciz = () => {

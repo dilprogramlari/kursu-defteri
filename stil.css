@@ -543,3 +543,10 @@ input[type=date], input[type=time] { -webkit-appearance: none; appearance: none;
 .ses-dugmeler { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ses-dugmeler .kayit-dugme { grid-column: 1 / -1; }
 .ses-dugmeler .dugme { padding: 0 10px; }
+/* Dersler / programlar ve toplantılar ayrımı */
+.alan-secici { margin: 0 0 12px; }
+.takvim-sayfa .alan-secici { margin-top: 4px; }
+.kucuk-filtre { padding: 5px 12px; font-size: .82rem; }
+.alan-baslik { margin: 10px 0 4px; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--soluk, #777); }
+.alan-baslik:first-child { margin-top: 0; }
+.ders-kart { border-left: 3px solid var(--ders); }

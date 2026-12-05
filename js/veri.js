@@ -223,9 +223,13 @@ export function tekrarUyarisi(e, konu, alan = 'konular') {
 }
 
 /** Konular ve örnekler bankası */
-export function anlatilanlar(alan = 'konular') {
+/* ---------- Dersler / Programlar ve toplantılar ayrımı ---------- */
+export const ALANLAR = { tumu: 'Tümü', ders: 'Dersler', program: 'Programlar ve toplantılar' };
+export const dersMi = e => e.tur === 'ders';
+export const alandaMi = (e, alan) => !alan || alan === 'tumu' || (alan === 'ders' ? dersMi(e) : !dersMi(e));
+export function anlatilanlar(alan = 'konular', bolum = 'tumu') {
   const m = new Map();
-  for (const e of D.etk.values()) for (const v of (e.anlatim?.[alan] || [])) {
+  for (const e of D.etk.values()) if (alandaMi(e, bolum)) for (const v of (e.anlatim?.[alan] || [])) {
     const k = sade(v); if (!k) continue;
     const o = m.get(k) || { ad: v, kullanim: [] };
     o.kullanim.push(e); m.set(k, o);

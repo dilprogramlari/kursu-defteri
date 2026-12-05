@@ -1,6 +1,6 @@
 // Kürsü Defteri — Bugün, Takvim, Etkinlik, İşler sayfaları
 import { h, ikon, bosalt, tost, AYLAR, GUNLER_KISA, bugun, gunEkle, ayEkle, uzunTarih, kisaTarih, goreliGun, tarihNesne, tarihStr, haftaBasi, simdiSaat, kisalt, sade, onayla, gunFarki } from './ortak.js';
-import { D, TURLER, gunEtkinlikleri, aralikEtkinlikleri, notBekleyenler, aktifIsler, isKaydet, etkKaydet, anlatimVar, gecmisMi, etkKayitlari, dersHaftasi, etkSuresiDk, oncekiler } from './veri.js';
+import { D, TURLER, ALANLAR, dersMi, alandaMi, ayarYaz, gunEtkinlikleri, aralikEtkinlikleri, notBekleyenler, aktifIsler, isKaydet, etkKaydet, anlatimVar, gecmisMi, etkKayitlari, dersHaftasi, etkSuresiDk, oncekiler } from './veri.js';
 import { git, kart, bos, etkKarti, isSatiri, turRozeti, saatYazi, etkinlikFormu, etkinlikSilSor, anlatimFormu, isFormu, oncekilerPaneli, sesBolumu, fotoBolumu } from './bilesenler.js';
 import { hatirlatmaPenceresi } from './ics.js';
 import { googleBagli, anahtarGecerli, bekleyenVar, googleGiris, googleEsitle } from './google.js';
@@ -19,21 +19,29 @@ export function bugunSayfasi() {
   googleSerit(govde); yedekHatirlatici(govde);
 
   // Bugünkü program
+  // Dersler ile programlar/toplantılar ayrı kartlarda
   const bugunkuler = gunEtkinlikleri(b).filter(e => !e.iptal);
-  govde.appendChild(kart('Bugün', bugunkuler.length ? h('div', { class: 'etk-liste' }, bugunkuler.map(e => etkKarti(e))) :
-    bos('Bugün için takvimde bir şey yok.', 'takvim', h('button', { class: 'dugme kucuk ikincil', onclick: () => etkinlikFormu(null, { tarih: b }) }, ikon('arti'), 'Ekle')),
-  { sag: h('a', { class: 'baglanti', href: '#/takvim?gun=' + b }, 'Takvim') }));
+  const bDers = bugunkuler.filter(dersMi), bDiger = bugunkuler.filter(e => !dersMi(e));
+  const takvimBag = h('a', { class: 'baglanti', href: '#/takvim?gun=' + b }, 'Takvim');
+  if (!bugunkuler.length) govde.appendChild(kart('Bugün', bos('Bugün için takvimde bir şey yok.', 'takvim', h('button', { class: 'dugme kucuk ikincil', onclick: () => etkinlikFormu(null, { tarih: b }) }, ikon('arti'), 'Ekle')), { sag: takvimBag }));
+  if (bDers.length) govde.appendChild(kart('Bugünkü derslerim', h('div', { class: 'etk-liste' }, bDers.map(e => etkKarti(e))), { sag: takvimBag, sinif: 'ders-kart' }));
+  if (bDiger.length) govde.appendChild(kart('Bugünkü programlar ve toplantılar', h('div', { class: 'etk-liste' }, bDiger.map(e => etkKarti(e))), { sag: bDers.length ? null : takvimBag }));
 
   // Not bekleyenler
   const bekleyen = notBekleyenler(30).slice(0, 4);
   if (bekleyen.length) {
     const tumu = notBekleyenler(30);
-    govde.appendChild(kart('Ne anlattınız?', h('div', { class: 'bekleyen-liste' }, bekleyen.map(e => h('div', { class: 'bekleyen-satir', style: { '--renk': (TURLER[e.tur] || TURLER.diger).renk } },
+    const bekleyenSatir = e => h('div', { class: 'bekleyen-satir', style: { '--renk': (TURLER[e.tur] || TURLER.diger).renk } },
       h('a', { class: 'bekleyen-bilgi', href: '#/etkinlik/' + e.id },
         h('small', null, goreliGun(e.tarih) + (e.bas ? ' · ' + e.bas : '')),
         h('b', null, e.baslik),
         e.kurum || e.grup ? h('span', null, [e.kurum, e.grup].filter(Boolean).join(' · ')) : null),
-      h('button', { class: 'dugme kucuk ana', onclick: () => anlatimFormu(e) }, ikon('kalem'), 'Yaz'))),
+      h('button', { class: 'dugme kucuk ana', onclick: () => anlatimFormu(e) }, ikon('kalem'), 'Yaz'));
+    const bekDers = bekleyen.filter(dersMi), bekDiger = bekleyen.filter(e => !dersMi(e));
+    const ikisi = bekDers.length && bekDiger.length;
+    govde.appendChild(kart('Ne anlattınız?', h('div', { class: 'bekleyen-liste' },
+      ikisi ? h('h4', { class: 'alan-baslik' }, 'Dersler') : null, bekDers.map(bekleyenSatir),
+      ikisi ? h('h4', { class: 'alan-baslik' }, 'Programlar ve toplantılar') : null, bekDiger.map(bekleyenSatir),
       tumu.length > bekleyen.length ? h('p', { class: 'soluk kucuk' }, `ve ${tumu.length - bekleyen.length} etkinlik daha`) : null),
     { altBaslik: 'Not yazılmadı. Unutmadan iki üç cümle yeter.', sinif: 'vurgu-kart' }));
   }
@@ -55,13 +63,16 @@ export function bugunSayfasi() {
 
   // Yaklaşan 7 gün
   const yakin = aralikEtkinlikleri(gunEkle(b, 1), gunEkle(b, 7)).filter(e => !e.iptal);
-  if (yakin.length) {
+  const yakinKarti = (baslik, liste, sinif) => {
+    if (!liste.length) return;
     const gruplar = new Map();
-    yakin.forEach(e => { if (!gruplar.has(e.tarih)) gruplar.set(e.tarih, []); gruplar.get(e.tarih).push(e); });
-    govde.appendChild(kart('Önümüzdeki 7 gün', h('div', null, [...gruplar].map(([t, l]) => h('div', { class: 'gun-grubu' },
+    liste.forEach(e => { if (!gruplar.has(e.tarih)) gruplar.set(e.tarih, []); gruplar.get(e.tarih).push(e); });
+    govde.appendChild(kart(baslik, h('div', null, [...gruplar].map(([t, l]) => h('div', { class: 'gun-grubu' },
       h('h4', null, goreliGun(t), h('span', { class: 'soluk' }, ' · ' + kisaTarih(t))),
-      h('div', { class: 'etk-liste' }, l.map(e => etkKarti(e))))))));
-  }
+      h('div', { class: 'etk-liste' }, l.map(e => etkKarti(e)))))), { altBaslik: 'Önümüzdeki 7 gün', sinif }));
+  };
+  yakinKarti('Yaklaşan derslerim', yakin.filter(dersMi), 'ders-kart');
+  yakinKarti('Yaklaşan programlar ve toplantılar', yakin.filter(e => !dersMi(e)));
 
   // Yakında aynı yere gidiyorsunuz
   const gorulen = new Set();
@@ -119,11 +130,16 @@ export function takvimSayfasi(p, q) {
   const gorunumSec = h('div', { class: 'parcali kucuk' }, [['ay', 'Ay'], ['hafta', 'Hafta'], ['liste', 'Ajanda']].map(([k, ad]) =>
     h('button', { class: gorunum === k ? 'secili' : '', onclick: async () => { const m = await import('./veri.js'); m.ayarYaz('takvimGorunum', k); git(`#/takvim?gun=${secili}&g=${k}`); } }, ad)));
   const git2 = t => git(`#/takvim?gun=${t}&g=${gorunum}`);
+  // Dersler / programlar ve toplantılar süzgeci (seçim hatırlanır)
+  const alan = ALANLAR[D.ayar.takvimAlan] ? D.ayar.takvimAlan : 'tumu';
+  const suz = l => l.filter(e => alandaMi(e, alan));
+  govde.appendChild(h('div', { class: 'filtre-satir alan-secici' }, Object.entries(ALANLAR).map(([k, ad]) =>
+    h('button', { class: 'filtre' + (alan === k ? ' secili' : ''), 'aria-pressed': String(alan === k), onclick: async () => { await ayarYaz('takvimAlan', k); git2(secili); setTimeout(() => window.dispatchEvent(new HashChangeEvent('hashchange')), 0); } }, ad))));
   if (gorunum === 'ay') {
     const d0 = tarihNesne(ay);
     const ilk = haftaBasi(ay);
     const sonGun = tarihStr(new Date(d0.getFullYear(), d0.getMonth() + 1, 0, 12));
-    const etk = aralikEtkinlikleri(ilk, gunEkle(ilk, 41));
+    const etk = suz(aralikEtkinlikleri(ilk, gunEkle(ilk, 41)));
     const isGun = new Map(); aktifIsler().forEach(i => { if (i.tarih) isGun.set(i.tarih, (isGun.get(i.tarih) || 0) + 1); });
     const gunMap = new Map(); etk.forEach(e => { if (!gunMap.has(e.tarih)) gunMap.set(e.tarih, []); gunMap.get(e.tarih).push(e); });
     const satirSayisi = Math.ceil((gunFarki(ilk, sonGun) + 1) / 7);
@@ -144,10 +160,10 @@ export function takvimSayfasi(p, q) {
       h('button', { class: 'ikon-dugme', 'aria-label': 'Sonraki ay', onclick: () => git2(ayEkle(ay, 1)) }, ikon('ileri')),
       h('button', { class: 'dugme kucuk ikincil', onclick: () => git2(bugun()) }, 'Bugün'), gorunumSec));
     govde.appendChild(izgara);
-    govde.appendChild(gunPaneli(secili));
+    govde.appendChild(gunPaneli(secili, alan));
   } else if (gorunum === 'hafta') {
     const hb = haftaBasi(secili);
-    const etk = aralikEtkinlikleri(hb, gunEkle(hb, 6));
+    const etk = suz(aralikEtkinlikleri(hb, gunEkle(hb, 6)));
     govde.appendChild(h('div', { class: 'takvim-ust' },
       h('button', { class: 'ikon-dugme', 'aria-label': 'Önceki hafta', onclick: () => git2(gunEkle(hb, -7)) }, ikon('geri')),
       h('h2', null, `${kisaTarih(hb)} – ${kisaTarih(gunEkle(hb, 6), true)}`),
@@ -164,7 +180,7 @@ export function takvimSayfasi(p, q) {
     govde.appendChild(liste);
   } else {
     const bas = secili < bugun() ? secili : bugun();
-    const etk = aralikEtkinlikleri(bas, gunEkle(bas, 90));
+    const etk = suz(aralikEtkinlikleri(bas, gunEkle(bas, 90)));
     govde.appendChild(h('div', { class: 'takvim-ust' }, h('h2', null, 'Ajanda · 90 gün'), h('span', { class: 'esnek' }), gorunumSec));
     if (!etk.length) govde.appendChild(bos('Önümüzdeki 90 günde takvimde bir şey yok.', 'takvim'));
     const gruplar = new Map(); etk.forEach(e => { if (!gruplar.has(e.tarih)) gruplar.set(e.tarih, []); gruplar.get(e.tarih).push(e); });
@@ -176,8 +192,8 @@ export function takvimSayfasi(p, q) {
   }
   return { baslik: 'Takvim', govde, ana: true, sag: [h('button', { class: 'ikon-dugme', 'aria-label': 'Yeni etkinlik', onclick: () => etkinlikFormu(null, { tarih: secili >= bugun() ? secili : bugun() }) }, ikon('arti'))] };
 }
-function gunPaneli(t) {
-  const l = gunEtkinlikleri(t);
+function gunPaneli(t, alan = 'tumu') {
+  const l = gunEtkinlikleri(t).filter(e => alandaMi(e, alan));
   const isler = aktifIsler().filter(i => i.tarih === t);
   return h('section', { class: 'kart gun-panel' },
     h('div', { class: 'kart-ust' }, h('h2', null, uzunTarih(t)), h('button', { class: 'dugme kucuk ana', onclick: () => etkinlikFormu(null, { tarih: t }) }, ikon('arti'), 'Ekle')),

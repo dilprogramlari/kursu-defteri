@@ -7,6 +7,14 @@ import { icsOku, icsUret, hatirlatmaPenceresi } from './ics.js';
 import { temaUygula, IMZA } from './uygulama.js';
 import { googleHazir, googleBagli, anahtarGecerli, googleGiris, googleEsitle, googleBaglantiKes } from './google.js';
 
+/* ================= BİZE YAZIN ================= */
+const FORM_ADRESI = 'https://docs.google.com/forms/d/e/1FAIpQLSeKX5NBeBaiudzAsx7XNRmrNlDMBv82fJ-GYELKQKSLqEJMTQ/viewform?usp=pp_url&entry.929041082=' + encodeURIComponent('Kürsü Defteri');
+function bizeYazinKarti() {
+  return kart('✉️ Bize Yazın', h('div', { class: 'form' },
+    h('p', { class: 'soluk' }, 'Bir hata gördünüz mü, bir öneriniz mi var? Bize yazın; cevap almak isterseniz e-posta adresinizi bırakabilirsiniz. (İnternet bağlantısı gerekir.)'),
+    h('a', { class: 'dugme ana', href: FORM_ADRESI, target: '_blank', rel: 'noopener' }, '✉️ Bize Yazın')));
+}
+
 /* ================= AYARLAR ================= */
 export function ayarlarSayfasi() {
   const govde = h('div', { class: 'sayfa-ic dar' });
@@ -106,6 +114,7 @@ export function ayarlarSayfasi() {
     } }, ikon('sil'), `Çevrilmiş kayıtların sesini sil (${cevrilmis.length})`));
   })();
   govde.appendChild(kart('Depolama', depoKutu));
+  govde.appendChild(bizeYazinKarti());
   // Tehlikeli bölge
   govde.appendChild(kart('Tüm verileri sil', h('div', { class: 'form' },
     h('p', { class: 'soluk kucuk' }, 'Bu cihazdaki bütün etkinlikler, dersler, işler, ses kayıtları ve fotoğraflar silinir. Önce yedek alın.'),
@@ -341,6 +350,7 @@ export function yardimSayfasi() {
       soru('İş takibi nasıl kullanılır?', h('p', null, 'Alttaki “İşler” sekmesine yazıp Enter’a basmanız yeterli. Tarih vermezseniz “Tarihsiz” listede durur. Önemli olanlara yıldız koyun. Saat verirseniz telefonunuza hatırlatma kurabilirsiniz. Tekrarlayan işler (her hafta, her ay) tamamlandığında bir sonrakini kendiliğinden ekler.')),
       soru('Raporu nasıl alırım?', h('p', null, 'Menü › Raporlar. Bir ders, bir kurum ya da hepsini seçin; hafta, ay, dönem, eğitim yılı ya da özel aralık seçin. “Yazdır / PDF” ile PDF kaydedebilir, “Word” ile düzenlenebilir dosya alabilirsiniz.')),
       soru('Bilgisayarda da kullanabilir miyim?', h('p', null, 'Evet, aynı adresi bilgisayarda açın. Veriler cihazlar arasında kendiliğinden eşitlenmez; telefonda “Yedekle” ile dosya alıp bilgisayarda “Geri yükle” ile açabilirsiniz. Uzun ses kayıtlarını yazıya çevirmek için bu yol çok daha hızlıdır.')))),
+    bizeYazinKarti(),
     h('div', { class: 'hakkinda' }, IMZA()));
   return { baslik: 'Nasıl kullanılır?', geri: true, govde };
 }
